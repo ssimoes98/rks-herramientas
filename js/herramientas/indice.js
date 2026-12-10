@@ -75,6 +75,7 @@ export const catalogo = [
     grupo: 'Facturación y descuentos',
     nombre: 'Comprobación de descuentos',
     resumen: 'Cruza el informe de descuentos con ventas, Gold Service y promociones.',
+    cargar: () => import('./comprobacion-de-descuentos.js'),
   },
   {
     id: 'sell-out-proveedores',
