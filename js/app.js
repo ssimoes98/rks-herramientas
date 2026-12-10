@@ -195,32 +195,61 @@ function zonaArchivo(entrada, archivos, alCambiar) {
   const nombres = el('span', { class: 'nombres' });
   const input = el('input', {
     type: 'file',
-    accept: entrada.acepta || '.xlsx,.xls,.xlsm,.csv',
-    multiple: entrada.multiple || false,
+    accept: entrada.carpeta ? null : (entrada.acepta || '.xlsx,.xls,.xlsm,.csv'),
+    multiple: entrada.multiple || entrada.carpeta || false,
+    webkitdirectory: entrada.carpeta || false,
     'aria-label': entrada.etiqueta,
     onchange: () => poner([...input.files]),
   });
   const zona = el('label', { class: 'zona' },
     el('strong', {}, entrada.etiqueta, entrada.obligatorio === false ? '' : el('span', { class: 'obligatorio' }, ' *')),
     entrada.ayuda ? el('span', { class: 'ayuda', html: entrada.ayuda }) : null,
-    el('span', { class: 'ayuda' }, entrada.multiple ? 'Arrastra los archivos aquí o haz clic' : 'Arrastra el archivo aquí o haz clic'),
+    el('span', { class: 'ayuda' }, entrada.carpeta ? 'Arrastra la carpeta aquí o haz clic para elegirla'
+      : entrada.multiple ? 'Arrastra los archivos aquí o haz clic' : 'Arrastra el archivo aquí o haz clic'),
     nombres,
     input,
   );
   ['dragenter', 'dragover'].forEach(t => zona.addEventListener(t, e => { e.preventDefault(); zona.classList.add('encima'); }));
   ['dragleave', 'drop'].forEach(t => zona.addEventListener(t, () => zona.classList.remove('encima')));
-  zona.addEventListener('drop', e => {
+  zona.addEventListener('drop', async e => {
     e.preventDefault();
+    if (entrada.carpeta) {
+      const entradas = [...e.dataTransfer.items].map(i => i.webkitGetAsEntry?.()).filter(Boolean);
+      nombres.textContent = 'Leyendo carpeta…';
+      poner(await leerEntradas(entradas));
+      return;
+    }
     const lista = [...e.dataTransfer.files];
     poner(entrada.multiple ? lista : lista.slice(0, 1));
   });
   function poner(lista) {
     archivos[entrada.id] = lista;
     zona.classList.toggle('llena', lista.length > 0);
-    nombres.textContent = lista.map(f => `${f.name} (${tamano(f.size)})`).join(' · ');
+    nombres.textContent = entrada.carpeta
+      ? (lista.length ? `${lista.length.toLocaleString('es-ES')} archivos` : '')
+      : lista.map(f => `${f.name} (${tamano(f.size)})`).join(' · ');
     alCambiar();
   }
   return zona;
+}
+
+/** Recorre carpetas soltadas con arrastrar y devuelve todos sus archivos. */
+async function leerEntradas(entradas) {
+  const salida = [];
+  async function recorrer(entrada) {
+    if (entrada.isFile) {
+      salida.push(await new Promise((ok, mal) => entrada.file(ok, mal)));
+    } else if (entrada.isDirectory) {
+      const lector = entrada.createReader();
+      let lote;
+      do {
+        lote = await new Promise((ok, mal) => lector.readEntries(ok, mal));
+        for (const e of lote) await recorrer(e);
+      } while (lote.length);
+    }
+  }
+  for (const e of entradas) await recorrer(e);
+  return salida;
 }
 
 function control(op, valores) {

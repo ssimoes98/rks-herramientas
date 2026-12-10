@@ -10,13 +10,40 @@ export function normalizar(texto) {
 }
 
 /** Lee un archivo (File) y devuelve el libro de SheetJS. */
-export async function leerLibro(archivo) {
+export async function leerLibro(archivo, { fechas = true, hojas } = {}) {
   const datos = await archivo.arrayBuffer();
   try {
-    return window.XLSX.read(datos, { type: 'array', cellDates: true });
+    // Opciones "ligeras": sin estilos, fórmulas ni texto formateado, para que quepan exportaciones grandes.
+    return window.XLSX.read(datos, {
+      type: 'array', cellDates: fechas, cellFormula: false, cellHTML: false,
+      cellText: false, cellStyles: false, sheets: hojas,
+    });
   } catch (e) {
     throw new Error(`No se ha podido abrir «${archivo.name}». ¿Es un Excel?`);
   }
+}
+
+/** Primera hoja del libro como matriz. */
+export function primeraHoja(libro) {
+  return hojaAMatriz(libro.Sheets[libro.SheetNames[0]]);
+}
+
+/** Ordena como Python: por clave (array), comparando números y textos sin reglas de idioma. */
+export function comparar(a, b) {
+  for (let i = 0; i < a.length; i++) {
+    if (a[i] < b[i]) return -1;
+    if (a[i] > b[i]) return 1;
+  }
+  return 0;
+}
+
+/** round(x, 3) de Python (redondeo al par en empates exactos). */
+export function redondear3(x) {
+  if (Number.isInteger(x * 16) && !Number.isInteger(x * 8)) {
+    const f = Math.floor(x * 1000);
+    return (f % 2 === 0 ? f : f + 1) / 1000;
+  }
+  return Number(x.toFixed(3));
 }
 
 /** Devuelve la hoja como matriz de filas (arrays), con valores ya calculados. */

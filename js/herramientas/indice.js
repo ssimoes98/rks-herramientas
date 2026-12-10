@@ -20,6 +20,7 @@ export const catalogo = [
     grupo: 'Comparativos de ventas',
     nombre: 'Comparativo por tienda',
     resumen: 'Ventas de dos años tienda a tienda con 9 métricas y semáforo verde/rojo.',
+    cargar: () => import('./comparativo-por-tienda.js'),
   },
   {
     id: 'comparativo-por-seccion',
@@ -79,7 +80,8 @@ export const catalogo = [
     id: 'sell-out-proveedores',
     grupo: 'Proveedores',
     nombre: 'Sell out por proveedor',
-    resumen: 'Parte la exportación «Sell out a DD.MM.AAAA» en un Excel por proveedor.',
+    resumen: 'Parte la exportación «Sell out a DD.MM.AAAA» en un Excel por proveedor, con su borrador de correo.',
+    cargar: () => import('./sell-out-proveedores.js'),
   },
   {
     id: 'alta-articulos-avelon',
