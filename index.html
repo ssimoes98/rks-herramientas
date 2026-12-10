@@ -1,0 +1,41 @@
+<!doctype html>
+<html lang="es">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Herramientas RKS</title>
+  <meta name="description" content="Herramientas internas del Dpto. de Producto de RKS: subes tus Excel y te devuelve el informe hecho.">
+  <meta name="robots" content="noindex, nofollow">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 32 32'%3E%3Crect width='32' height='32' rx='7' fill='%23111'/%3E%3Ctext x='16' y='21.5' font-family='Arial' font-weight='700' font-size='13' fill='%2334d399' text-anchor='middle'%3ERKS%3C/text%3E%3C/svg%3E">
+  <link rel="stylesheet" href="css/estilo.css">
+  <!-- Leer Excel (también .xls antiguos de Avelon) -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/xlsx/0.18.5/xlsx.full.min.js"></script>
+  <!-- Escribir Excel con formato -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/exceljs/4.4.0/exceljs.min.js"></script>
+  <!-- Varios archivos en un .zip -->
+  <script src="https://cdnjs.cloudflare.com/ajax/libs/jszip/3.10.1/jszip.min.js"></script>
+</head>
+<body>
+  <header class="barra">
+    <a class="marca" href="#/">
+      <span class="logo">RKS</span>
+      <span class="marca-texto">
+        <strong>Herramientas</strong>
+        <small>Dpto. de Producto</small>
+      </span>
+    </a>
+    <span class="privado" title="Los archivos se procesan en tu navegador. No se suben a ningún servidor.">
+      <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M7 10V7a5 5 0 0 1 10 0v3"/><rect x="4" y="10" width="16" height="11" rx="2"/></svg>
+      Tus archivos no salen de tu ordenador
+    </span>
+  </header>
+
+  <main id="app" class="contenido" aria-live="polite"></main>
+
+  <footer class="pie">
+    Herramientas internas de RKS · Dpto. de Producto. Si algo no cuadra, avisa a Producto antes de usar el resultado.
+  </footer>
+
+  <script type="module" src="js/app.js"></script>
+</body>
+</html>
