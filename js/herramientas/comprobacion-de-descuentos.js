@@ -1,8 +1,9 @@
 // Comprobación semanal de descuentos y cambios de precio (skill «comprobacion-de-descuentos»).
 // Cruza el informe de descuentos de una zona con su informe de ventas, Gold Service y los
 // listados, y saca la plantilla SOLO con lo que hay que reclamar (más los descuentos de empleado
-// y las líneas a revisar del último jueves, como pidió Simón).
+// y las líneas a revisar del último jueves).
 import { leerLibro, buscarTabla, hojaAMatriz, nuevoLibro, libroABlob } from '../comun/excel.js';
+import { PROMO_CALZADO, PROMO_CALZADO_ORIGEN, TIENDAS, TIENDAS_ORIGEN } from './datos/descuentos-fijos.js';
 
 // ---------- utilidades ----------
 const DIA_MS = 86400000;
@@ -40,10 +41,11 @@ function esUltimoJueves(s) {
 }
 
 // ---------- tiendas y regiones ----------
+// Tiendas con precios propios: solo se comparan entre ellas. La T35 salió de PVP3 en la semana 50 de 2026.
 const OUTLETS = new Set([44, 62, 91, 96, 97, 134]);
 function region(t) {
   if (t === 22 || t === 48) return 'PVP2';
-  if ([13, 35, 39, 40, 42, 50, 51, 69, 85].includes(t)) return 'PVP3';
+  if ([13, 39, 40, 42, 50, 51, 69, 85].includes(t)) return 'PVP3';
   if (OUTLETS.has(t)) return 'OUTLET';
   if (t >= 401 && t <= 404) return 'PVP4';
   if ([37, 38, 46, 47].includes(t) || t >= 900) return 'PVP5';
@@ -169,66 +171,28 @@ async function leerPromoCalzado(archivo) {
   return new Set(m.slice(f0 + 1).map(f => num(f?.[col])).filter(Boolean));
 }
 
+const nuevaTienda = (t, nombre, dir) => ({ t, nombre, palabrasNombre: palabras(nombre), palabrasDir: palabras(dir) });
+
+/** Listado de tiendas subido: «Nº tienda | Nombre tienda | … | Dirección» o el antiguo «TIENDA (+ nombre al lado) | DIRECCION». */
 async function leerTiendas(archivo) {
   const libro = await abrir(archivo);
   for (const nh of libro.SheetNames) {
     const m = hojaAMatriz(libro.Sheets[nh]);
     for (let f = 0; f < Math.min(30, m.length); f++) {
       const cab = (m[f] || []).map(may);
-      const ct = cab.indexOf('TIENDA'), cd = cab.findIndex(v => v.startsWith('DIRECCION'));
-      if (ct < 0 || cd < 0) continue;
-      const cn = cab[ct + 1] ? ct : ct + 1; // el nombre va en la columna sin título junto a «TIENDA»
+      const cd = cab.findIndex(v => v.startsWith('DIRECCION'));
+      let ct = cab.findIndex(v => /^N\S* TIENDA$/.test(v)), cn = cab.findIndex(v => v.startsWith('NOMBRE'));
+      if (ct < 0) { ct = cab.indexOf('TIENDA'); cn = cab[ct + 1] ? ct : ct + 1; } // nombre en la columna sin título junto a «TIENDA»
+      if (ct < 0 || cd < 0 || cn < 0) continue;
       const lista = [];
       for (const r of m.slice(f + 1)) {
         const cod = txt(r?.[ct]).trim().match(/^T\s*(\d+)$/i);
-        if (!cod) continue;
-        const nombre = txt(r[cn === ct ? ct : cn]).replace(/\s+/g, ' ').trim();
-        lista.push({ t: Number(cod[1]), nombre, palabrasNombre: palabras(nombre), palabrasDir: palabras(r[cd]) });
+        if (cod) lista.push(nuevaTienda(Number(cod[1]), txt(r[cn]).replace(/\s+/g, ' ').trim(), r[cd]));
       }
       if (lista.length) return lista;
     }
   }
-  throw new Error(`No encuentro las columnas «TIENDA» y «DIRECCION» en «${archivo.name}».`);
-}
-
-// ---------- tarifas de outlet ----------
-// Bloques de «Outlets tarifas.xlsx» identificados por su contenido (orden de pegado, desde 0).
-const BLOQUES_CONOCIDOS = { 0: '1504', 1: '2213', 2: '2302', 3: '2425', 8: '2485', 12: '2670', 14: '2675', 17: '2716', 18: '2765' };
-const NOMBRES_BLOQUE = { 3: '2425 OUTL FUERA I24,V24', 14: '2675 OUTL V26 50%', 17: '2716 OUTLET20% (I26)' };
-const BLOQUES_INACTIVOS = new Set([4, 6, 19]);
-
-async function leerOutlets(archivo) {
-  const libro = await abrir(archivo);
-  const nh = libro.SheetNames.find(n => may(n) === 'HOJA1') || libro.SheetNames[0];
-  const m = hojaAMatriz(libro.Sheets[nh]);
-  const cabeceras = [];
-  m.forEach((f, k) => { if (may(f?.[0]) === 'ARTICULO') cabeceras.push(k); });
-  const conocido = cabeceras.length === 20; // el fichero con el que se identificaron los bloques
-  const precios = new Map(); // art -> [{bloque, precio}]
-  cabeceras.forEach((ini, b) => {
-    if (conocido && BLOQUES_INACTIVOS.has(b)) return;
-    const cab = m[ini];
-    const desde = cab.findIndex(v => may(v) === 'PR.COSTO');
-    const grupos = [];
-    cab.forEach((v, k) => {
-      if (k <= Math.max(desde, 9) || typeof v !== 'number') return;
-      if (v === 1 || !grupos.length) grupos.push([]);
-      grupos[grupos.length - 1].push(k);
-    });
-    if (grupos.length < 3) return;
-    const col = grupos[2][0];
-    const fin = b + 1 < cabeceras.length ? cabeceras[b + 1] : m.length;
-    for (let k = ini + 1; k < fin; k++) {
-      const a = num(m[k]?.[0]), p = num(m[k]?.[col]);
-      if (!a || !(p > 0)) continue;
-      if (!precios.has(a)) precios.set(a, []);
-      precios.get(a).push({ bloque: b, precio: p });
-    }
-  });
-  const codigo = b => (conocido && BLOQUES_CONOCIDOS[b]) || `bloque ${b + 1}`;
-  const nombre = b => (conocido && (NOMBRES_BLOQUE[b] ? `tarifa de outlet ${NOMBRES_BLOQUE[b]}`
-    : BLOQUES_CONOCIDOS[b] ? `tarifa de outlet ${BLOQUES_CONOCIDOS[b]}` : null)) || `tarifa de outlet del bloque ${b + 1} de Outlets tarifas.xlsx`;
-  return { precios, codigo, nombre, conocido, bloques: cabeceras.length };
+  throw new Error(`No encuentro las columnas del número de tienda y de la dirección en «${archivo.name}».`);
 }
 
 // ---------- tienda de entrega a partir de DirEnvio ----------
@@ -297,7 +261,7 @@ const eur = n => n.toLocaleString('es-ES', { minimumFractionDigits: 2, maximumFr
 const esc = s => String(s).replace(/[&<>"]/g, ch => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;' }[ch]));
 
 // ---------- proceso ----------
-export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedidos = [], historico = [], promo, outlets, tiendas: archTiendas }, avisar = () => {}) {
+export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedidos = [], historico = [], promo, tiendas: archTiendas }, avisar = () => {}) {
   const avisos = [];
   avisar(`Leyendo ${archDesc.name}…`);
   const todas = await leerDescuentos(await abrir(archDesc));
@@ -316,9 +280,9 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
   const tiendasZona = new Set(desc.map(d => d.tienda));
 
   // Ventas: la de la zona y la semana (la que más tiendas comparte con el informe de descuentos);
-  // todas las demás alimentan el histórico de precios y las tarifas promo.
-  // En «otros informes» pueden venir también informes de descuentos de otras semanas o de la otra
-  // zona: sirven para quitar del histórico de precios los descuentos manuales.
+  // la de la otra zona (misma semana) alimenta el precio de referencia y las tarifas promo.
+  // En «otros informes» puede venir también el informe de descuentos de la otra zona: sirve para no
+  // tomar como precio de referencia una venta con descuento manual. Solo cuenta la misma semana.
   const listaVentas = [...archVentas, ...historico];
   const leidas = [], descHist = [todas];
   for (const a of listaVentas) {
@@ -338,7 +302,8 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
   const nTickets = new Set(ventas.map(f => f.ticket)).size;
   if (ventas.length < 5000) avisos.unshift(`El informe de ventas «${zona.a.name}» trae solo ${n0(ventas.length)} líneas (${n0(nTickets)} tickets); lo normal son ~24.000-28.000. Puede que se exportara con el campo «Filtro» lleno: revisa antes de reclamar nada.`);
   if (candidatas.length < 2) avisos.push('Solo hay un informe de ventas de esta semana: las tarifas promo se sacan solo de esta zona. Sube también el de la otra zona.');
-  if (leidas.length - candidatas.length === 0) avisos.push('Sin informes de ventas de semanas anteriores: el «precio rebajado correcto» solo se busca en esta semana y saldrán más líneas con VERIFICAR TARIFA.');
+  const otrasSemanas = leidas.filter(x => !candidatas.includes(x));
+  if (otrasSemanas.length) avisos.push(`No se usan ${otrasSemanas.length === 1 ? 'un informe' : n0(otrasSemanas.length) + ' informes'} de ventas de otras semanas (${otrasSemanas.map(x => x.a.name).join(', ')}): solo cuenta la semana ${textoSemana}.`);
 
   const tickets = new Map();
   for (const f of ventas) {
@@ -350,17 +315,13 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
   avisar('Leyendo Gold Service, promoción y tiendas…');
   const gold = await leerGoldService(pedidos);
   if (!pedidos.length) avisos.push('Sin informe de Gold Service: ninguna promoción se valida por venta de Gold Service.');
-  const promo50 = await leerPromoCalzado(promo);
-  const tiendas = archTiendas ? await leerTiendas(archTiendas) : [];
-  const nombreTienda = new Map(tiendas.map(t => [t.t, t.nombre]));
-  let outl = null;
-  if (outlets) {
-    avisar('Leyendo las tarifas de outlet…');
-    outl = await leerOutlets(outlets);
-    if (!outl.conocido) avisos.push(`«${outlets.name}» tiene ${outl.bloques} tarifas pegadas (se esperaban 20): las tarifas se citan como «bloque N» y no se descarta ninguna como inactiva. Hay que repetir la comprobación de coincidencias.`);
-  } else avisos.push('Sin «Outlets tarifas.xlsx»: en los outlets el precio correcto se busca en el histórico de ventas.');
+  // Listados fijos (datos/descuentos-fijos.js), salvo que se suba uno nuevo.
+  const promo50 = promo ? await leerPromoCalzado(promo) : new Set(PROMO_CALZADO);
+  const tiendas = archTiendas ? await leerTiendas(archTiendas) : TIENDAS.map(([t, nombre, dir]) => nuevaTienda(t, nombre, dir));
+  avisar(`  Promoción calzado: ${promo ? promo.name : PROMO_CALZADO_ORIGEN + ' (fijo)'}; tiendas: ${archTiendas ? archTiendas.name : TIENDAS_ORIGEN + ' (fijo)'}.`);
 
-  // Histórico de precios rebajados: última venta con Diferencia 0 y Descuento ≠ 0 (solo ventas).
+  // Precio de referencia: ventas de ESTA SEMANA con Diferencia 0 y Descuento ≠ 0 (rebajadas por tarifa),
+  // de las dos zonas.
   // Los descuentos manuales de esa línea (promos manuales, empleado, defecto…) no son una rebaja:
   // se vuelven a sumar y, si no queda rebaja automática, la venta no cuenta.
   // Para las ventas a mano solo vale una rebaja de verdad («Rebajas»): también se suman las «Promociones».
@@ -374,8 +335,8 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
   const ultTienda = new Map(), ultRegion = new Map();
   const listaTienda = new Map(), listaRegion = new Map();
   const apuntar = (m, k, f, precio) => { const o = m.get(k); if (!o || f.fecha > o.fecha) m.set(k, { fecha: f.fecha, precio }); };
-  for (const x of leidas) for (const f of x.filas) {
-    if (f.q <= 0 || Math.abs(f.dif) > 0.005 || Math.abs(f.desc) < 0.005 || f.art === 49109) continue;
+  for (const x of candidatas) for (const f of x.filas) {
+    if (!enSemana(f.fecha) || f.q <= 0 || Math.abs(f.dif) > 0.005 || Math.abs(f.desc) < 0.005 || f.art === 49109) continue;
     const k = `${f.clave}|${f.art}`;
     const neto = (f.v + (manualHist.get(k) || 0)) / f.q;
     if (c(neto) >= c(f.pt)) continue;
@@ -383,9 +344,9 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
     const kt = `${f.tienda}|${f.art}`, kr = `${region(f.tienda)}|${f.art}`;
     apuntar(ultTienda, kt, f, precio);
     apuntar(ultRegion, kr, f, precio);
-    // Lista para las ventas a mano: desde el lunes de la semana anterior y sin contar las «Promociones».
+    // Lista para las ventas a mano: sin contar las «Promociones».
     const neto2 = neto + (promoHist.get(k) || 0) / f.q;
-    if (diaDe(f.fecha) >= lunes - 7 && c(neto2) < c(f.pt)) {
+    if (c(neto2) < c(f.pt)) {
       const v = { fecha: f.fecha, precio: a95(neto2) };
       for (const [L, kk] of [[listaTienda, kt], [listaRegion, kr]]) { if (!L.has(kk)) L.set(kk, []); L.get(kk).push(v); }
     }
@@ -630,38 +591,22 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
   // ---------- CAMBIOS DE PRECIO ----------
   const filasCambio = [];
   const fueraCambio = { devolucion: 0, talla: 0, bien: 0, promo: 0 };
-  const precioOutlet = (f) => {
-    const lista = outl?.precios.get(f.art);
-    if (!lista?.length) return null;
-    const distintos = [...new Set(lista.map(x => c(x.precio)))];
-    if (distintos.length === 1) return { precio: lista[0].precio, src: outl.nombre(lista[0].bloque) };
-    const enum_ = lista.map(x => `${e2(x.precio)} € (${outl.codigo(x.bloque)})`).join(', ');
-    const ult = ultRegion.get(`OUTLET|${f.art}`);
-    if (ult) return { precio: ult.precio, src: `el artículo está en varias tarifas de outlet (${enum_}); se toma el PVP de su última venta en outlet` };
-    const reciente = lista.reduce((a, b) => (b.bloque > a.bloque ? b : a));
-    return { precio: reciente.precio, src: `el artículo está en varias tarifas de outlet (${enum_}) y no tiene ventas en outlet: se toma la más reciente (${outl.codigo(reciente.bloque)})` };
-  };
-  const precioHistorico = (f, soloSemana = false) => {
-    if (soloSemana) {
-      // Para las ventas a mano: ventas anteriores a la línea; de la propia tienda desde el lunes de la
-      // semana anterior (p. ej. el fin de semana de Black Friday) y de las demás tiendas, solo de esta semana.
+  // Precio de referencia: lo vendido SIN DIFERENCIA esta misma semana, primero en la propia tienda y si
+  // no, en otra tienda de su región (las de precio propio solo entre ellas; PVP4/PVP5 miran PVP1).
+  const regionRef = t => (region(t) === 'PVP4' || region(t) === 'PVP5' ? 'PVP1' : region(t));
+  const precioHistorico = (f, hastaLaLinea = false) => {
+    if (hastaLaLinea) {
+      // Para las ventas a mano: solo ventas anteriores a la línea.
       const ult = l => (l || []).filter(h => h.fecha <= f.fecha).reduce((a, b) => (!a || b.fecha > a.fecha ? b : a), null);
       const p = ult(listaTienda.get(`${f.tienda}|${f.art}`));
-      if (p) return { precio: p.precio, src: `precio rebajado al que se ha vendido estos días en la propia T${f.tienda}` };
-      // De otras tiendas de la región, solo ventas de esta misma semana (PVP4/PVP5 miran PVP1).
-      const reg = region(f.tienda) === 'PVP4' || region(f.tienda) === 'PVP5' ? 'PVP1' : region(f.tienda);
-      const r = ult((listaRegion.get(`${reg}|${f.art}`) || []).filter(h => diaDe(h.fecha) >= lunes));
-      return r ? { precio: r.precio, src: `precio rebajado al que se ha vendido estos días en ${reg}` } : null;
+      if (p) return { precio: p.precio, src: `precio rebajado al que se ha vendido sin diferencia esta semana en la propia T${f.tienda}` };
+      const r = ult(listaRegion.get(`${regionRef(f.tienda)}|${f.art}`));
+      return r ? { precio: r.precio, src: `precio rebajado al que se ha vendido sin diferencia esta semana en ${regionRef(f.tienda)}` } : null;
     }
     const propia = ultTienda.get(`${f.tienda}|${f.art}`);
-    if (propia) return { precio: propia.precio, src: `último precio rebajado de la propia T${f.tienda}` };
-    const reg = region(f.tienda);
-    if (reg === 'PVP4' || reg === 'PVP5') {
-      const r = ultRegion.get(`PVP1|${f.art}`);
-      return r ? { precio: r.precio, src: 'último precio rebajado de PVP1, como referencia' } : null;
-    }
-    const r = ultRegion.get(`${reg}|${f.art}`);
-    return r ? { precio: r.precio, src: `último precio rebajado de ${reg}` } : null;
+    if (propia) return { precio: propia.precio, src: `precio rebajado sin diferencia de esta semana en la propia T${f.tienda}` };
+    const r = ultRegion.get(`${regionRef(f.tienda)}|${f.art}`);
+    return r ? { precio: r.precio, src: `precio rebajado sin diferencia de esta semana en ${regionRef(f.tienda)}` } : null;
   };
 
   for (const f of ventas) {
@@ -672,7 +617,7 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
     // Lo cobrado: la venta más los descuentos manuales de la línea (esos ya se controlan en DESCUENTOS).
     const cobrado = r2((f.v + (manualLinea.get(`${f.clave}|${f.art}`) || 0)) / f.q);
     if (c(cobrado) >= c(f.pt)) { fueraCambio.bien++; continue; }
-    let ref, obs, etiqueta;
+    let ref, obs, etiqueta, revisar = false;
     const pt = promoPara(f.art, diaDe(f.fecha));
     if (pt && c(cobrado) >= c(pt.precio)) { fueraCambio.promo++; continue; } // a precio de una promo activa: sin pérdida
     if (!f.tarifa) {
@@ -691,15 +636,16 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
       etiqueta = 'CAMBIO DE PRECIO POR TARIFA';
       let r = null;
       if (may(f.tarifa).includes('PROMO') && pt) r = { precio: pt.precio, src: 'precio de la tarifa promo' };
-      if (!r && OUTLETS.has(f.tienda)) r = precioOutlet(f);
       if (!r) r = precioHistorico(f);
       if (r) {
         if (c(cobrado) >= c(r.precio)) { fueraCambio.bien++; continue; }
         ref = r.precio;
         obs = `Se aplicó la tarifa «${f.tarifa}». El precio rebajado correcto es ${e2(ref)} € (${r.src}) y se cobró ${e2(cobrado)} €: faltan ${e2(ref - cobrado)} €. El PVP sin rebaja es ${e2(f.pt)} €`;
       } else {
-        ref = f.pt;
-        obs = `VERIFICAR TARIFA: se aplicó la tarifa «${f.tarifa}» y no hay precio rebajado de referencia; se reclama la diferencia entera contra el PVP de ${e2(f.pt)} € (se cobró ${e2(cobrado)} €)`;
+        // Sin precio de referencia: no se reclama nada, sale para revisar a mano (decidido el 11/12/2026).
+        ref = f.pt; revisar = true;
+        etiqueta = 'CAMBIO DE PRECIO - REVISAR';
+        obs = `REVISAR: se aplicó la tarifa «${f.tarifa}» y esta semana no hay ninguna venta sin diferencia de este artículo en la tienda ni en su región para saber qué precio tocaba. Se cobró ${e2(cobrado)} € y el PVP sin rebaja es ${e2(f.pt)} €: comprobar la tarifa en Avelon antes de reclamar`;
       }
     }
     const devueltas = lin.filter(l => l.q < 0);
@@ -709,10 +655,12 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
     }
     const hueco = r2(ref - cobrado);
     filasCambio.push({
-      orden: etiqueta === 'CAMBIO DE PRECIO A MANO' ? 0 : 1, tienda: f.tienda, fecha: f.fecha,
-      valores: [textoSemana, etiqueta, f.tienda, f.emp, f.fecha, f.art, f.talla, ref, r1(hueco / ref * 100), hueco, f.emp, f.marca, f.ticket, obs],
+      orden: etiqueta === 'CAMBIO DE PRECIO A MANO' ? 0 : revisar ? 2 : 1, tienda: f.tienda, fecha: f.fecha, gris: revisar,
+      valores: [textoSemana, etiqueta, f.tienda, f.emp, f.fecha, f.art, f.talla, ref, revisar ? null : r1(hueco / ref * 100),
+        revisar ? null : hueco, f.emp, f.marca, f.ticket, obs],
     });
-    motivo(etiqueta === 'CAMBIO DE PRECIO A MANO' ? 'Cambio de precio a mano' : 'Cambio de precio por tarifa', hueco);
+    if (revisar) motivo('Cambio de precio sin referencia: revisar (sin importe)', 0);
+    else motivo(etiqueta === 'CAMBIO DE PRECIO A MANO' ? 'Cambio de precio a mano' : 'Cambio de precio por tarifa', hueco);
   }
 
   // ---------- orden y libro ----------
@@ -749,18 +697,18 @@ export default {
     'Se hace <b>por zona</b> (3-5-6-8-11 o 1-2-4-7-9-10) y solo para la última semana.',
     'Sube el <b>Informe descuentos</b> de la zona y el <b>Informe ventas</b> de la misma semana (la semana se saca de las fechas de dentro, no del nombre).',
     'Sube los <b>Pedidos Online</b> (Gold Service) de las dos zonas de esa semana.',
-    'Para el histórico de precios y las tarifas promo, sube también los <b>informes de ventas y de descuentos</b> de la <b>otra zona</b> y de <b>semanas anteriores</b> de las dos zonas (cuantas más, menos líneas con «VERIFICAR TARIFA»; los de descuentos sirven para no tomar como precio rebajado una venta con descuento manual).',
-    'Los fijos están en <code>AUTOMATIZACIONES CONTROL</code>: <b>Listado referencias promocion calzado.xlsx</b>, <b>Outlets tarifas.xlsx</b> y el <b>listado de tiendas</b> (con las columnas TIENDA y DIRECCION).',
+    'En «Otros informes» sube el <b>Informe ventas</b> y el <b>Informe descuentos</b> de la <b>otra zona</b>, de la <b>misma semana</b>: un cambio de precio se compara con lo vendido sin diferencia esa semana, en la propia tienda o en las de su región, y salen las tarifas promo activas. Las semanas anteriores no hacen falta.',
+    'Las tiendas con precios propios solo se comparan entre ellas: T22 y T48; T13, T39, T40, T42, T50, T51, T69 y T85; y los outlets. El resto, con todas las demás.',
+    'El <b>listado de la promoción calzado</b> (hoja «Artículos a regalar») y el <b>listado de tiendas</b> ya van dentro de la herramienta. Solo hay que subirlos si cambian.',
     'Descarga el Excel y revísalo antes de mandarlo a las tiendas. Abajo sale el resumen de lo que se ha reclamado.',
   ],
   entradas: [
     { id: 'descuentos', etiqueta: 'Informe descuentos (zona y semana)', ayuda: 'Hoja «Result» con CodigoDescuento' },
     { id: 'ventas', etiqueta: 'Informe ventas (misma zona y semana)', ayuda: 'El que tiene la columna Ticket', multiple: true },
     { id: 'pedidos', etiqueta: 'Pedidos Online (Gold Service)', ayuda: 'Los de las dos zonas de la semana', multiple: true, obligatorio: false },
-    { id: 'historico', etiqueta: 'Otros informes (otra zona y semanas anteriores)', ayuda: 'Ventas y descuentos de otras semanas y de la otra zona: para el histórico de precios y las tarifas promo', multiple: true, obligatorio: false },
-    { id: 'promo', etiqueta: 'Listado referencias promoción calzado', ayuda: 'Hoja «Artículos a regalar»' },
-    { id: 'outlets', etiqueta: 'Outlets tarifas', ayuda: 'Tarifas de outlet de Avelon (Hoja1)', obligatorio: false },
-    { id: 'tiendas', etiqueta: 'Listado de tiendas', ayuda: 'Con las columnas TIENDA y DIRECCION (para los gastos de envío)' },
+    { id: 'historico', etiqueta: 'Otros informes (otra zona, misma semana)', ayuda: 'Informe ventas e Informe descuentos de la otra zona: para el precio de referencia y las tarifas promo', multiple: true, obligatorio: false },
+    { id: 'promo', etiqueta: 'Listado referencias promoción calzado (solo si ha cambiado)', ayuda: `Ya va dentro (${PROMO_CALZADO.length} artículos de regalo). Hoja «Artículos a regalar»`, obligatorio: false },
+    { id: 'tiendas', etiqueta: 'Listado de tiendas (solo si ha cambiado)', ayuda: `Ya va dentro (${TIENDAS_ORIGEN}). Con nº de tienda, nombre y dirección`, obligatorio: false },
   ],
   opciones: [],
 
