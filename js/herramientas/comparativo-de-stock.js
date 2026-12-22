@@ -1,6 +1,7 @@
 // Comparativo de stock: dos informes de stock (año actual y anterior) por tienda, marca, familia…
 // Pasado a la web desde la skill «comparativo-de-stock» (mismo cálculo y mismo formato que su script).
 // Además entiende los informes agrupados (p. ej. Zonas > Nº Tienda), sin contar dos veces los subtotales.
+import { crearPanel } from './comparativo-de-stock-panel.js';
 import { leerLibro, hojaAMatriz, normalizar, aNumero, nuevoLibro, libroABlob, nombreArchivo } from '../comun/excel.js';
 
 const BUSCADAS = { pend: 'udspendts', disp: 'udsdispuestas', vend: 'udsvend', stock: 'udsstock' };
@@ -42,10 +43,11 @@ function diaMes(nombre) {
 
 /**
  * Lee un informe de stock. Si solo trae una columna de dimensión, va por ella. Si viene agrupado
- * (una columna por nivel, con una fila de subtotal por grupo), suma solo las filas de detalle y
- * las junta por el detalle o por el grupo, según `nivel`.
+ * (una columna por nivel, con una fila de subtotal por grupo), suma solo las filas de detalle:
+ * `datos` va por el detalle (p. ej. Nº Tienda), `porGrupo` por el grupo (p. ej. Zonas) y
+ * `grupoDe` dice a qué grupo pertenece cada detalle (null si alguno está en varios grupos).
  */
-function leerInforme(libro, archivo, nivel) {
+function leerInforme(libro, archivo) {
   let filas = null, h = -1, hoja = '';
   for (const n of libro.SheetNames) {
     filas = hojaAMatriz(libro.Sheets[n]);
@@ -78,8 +80,9 @@ function leerInforme(libro, archivo, nivel) {
   const niveles = [...new Set(lineas.flatMap(l => l.cols))].sort((a, b) => a - b);
   const colGrupo = niveles[0], colDetalle = niveles[niveles.length - 1];
   const agrupado = niveles.length > 1;
-  const porGrupo = agrupado && nivel === 'grupo';
-  const datos = new Map(), subtotales = cero();
+  const datos = new Map(), porGrupo = new Map(), subtotales = cero();
+  let grupoDe = agrupado ? new Map() : null;
+  const anotar = (mapa, k, vals) => { if (!mapa.has(k)) mapa.set(k, cero()); sumar(mapa.get(k), vals); };
   let grupo = null;
   for (const { cols, r, vals } of lineas) {
     if (cols.includes(colGrupo)) grupo = clave(r[colGrupo]);
@@ -87,15 +90,18 @@ function leerInforme(libro, archivo, nivel) {
       if (cols.includes(colGrupo)) sumar(subtotales, vals);
       continue;
     }
-    const k = porGrupo ? grupo : clave(r[colDetalle]);
-    if (!datos.has(k)) datos.set(k, cero());
-    sumar(datos.get(k), vals);
+    const k = clave(r[colDetalle]);
+    anotar(datos, k, vals);
+    if (!agrupado) continue;
+    anotar(porGrupo, grupo, vals);
+    if (grupoDe?.has(k) && grupoDe.get(k) !== grupo) grupoDe = null;
+    grupoDe?.set(k, grupo);
   }
   // Se comprueba contra el Total General; si el informe no lo trae, contra los subtotales de los grupos.
   const control = totalFichero || (agrupado && stockTotal(subtotales) ? subtotales : null);
   return {
     // El título es el del nivel que de verdad trae filas (puede haber columnas de niveles sin desplegar).
-    dim: titulos[porGrupo ? 0 : Math.min(niveles.length, titulos.length) - 1], datos, control,
+    dim: titulos[Math.min(niveles.length, titulos.length) - 1], dimGrupo: agrupado ? titulos[0] : null, datos, porGrupo, grupoDe, control,
     hoja, primeraHoja: hoja === libro.SheetNames[0],
   };
 }
@@ -109,17 +115,24 @@ function ordenar(a, b) {
   return ta < tb ? -1 : ta > tb ? 1 : 0;
 }
 
+/** «Zona 2» antes que «Zona 10»; lo demás, como `ordenar`. */
+function ordenarGrupos(a, b) {
+  const na = String(a).match(/^\D+(\d+)$/), nb = String(b).match(/^\D+(\d+)$/);
+  if (na && nb) return na[1] - nb[1];
+  if (!!na !== !!nb && typeof a === 'string' && typeof b === 'string') return na ? -1 : 1;
+  return ordenar(a, b);
+}
+
 function fila(n, o) {
   const stN = stockTotal(n), stO = stockTotal(o), dif = stN - stO;
   return [n.pend, o.pend, n.disp, o.disp, n.vend, o.vend, n.stock, o.stock, stN, stO, dif, stO ? dif / stO : null];
 }
 
-function montarLibro({ dim, N, O, claves, anioN, anioO }) {
-  const libro = nuevoLibro();
-  const ws = libro.addWorksheet(`Stock ${anioN} vs ${anioO}`, { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }] });
+function ponerHoja(libro, { nombreHoja, dim, N, O, claves, anioN, anioO, filtro = '' }) {
+  const ws = libro.addWorksheet(nombreHoja || `Stock ${anioN} vs ${anioO}`, { views: [{ state: 'frozen', xSplit: 1, ySplit: 5, showGridLines: false }] });
   const poner = (f, c, valor, estilo) => { const x = ws.getCell(f, c); if (valor !== undefined) x.value = valor; Object.assign(x, estilo); return x; };
   const pie = { font: { name: FUENTE, italic: true, size: 8, color: { argb: 'FF808080' } } };
-  poner(1, 1, `Comparativo de stock por ${dim.replaceAll('Nº ', '').toLowerCase()} — ${anioN} vs ${anioO}`, { font: { name: FUENTE, bold: true, size: 15, color: { argb: NAVY } } });
+  poner(1, 1, `Comparativo de stock por ${dim.replaceAll('Nº ', '').toLowerCase()} — ${anioN} vs ${anioO}${filtro ? ` · ${filtro}` : ''}`, { font: { name: FUENTE, bold: true, size: 15, color: { argb: NAVY } } });
   poner(2, 1, `Stock total = Uds. stock + Uds. pendientes. Dif. = ${anioN} − ${anioO}. Verde = más uds., rojo = menos uds.`, pie);
 
   const FG = 4, FS = 5, F0 = 6;
@@ -171,7 +184,17 @@ function montarLibro({ dim, N, O, claves, anioN, anioO }) {
   ws.getColumn(1).width = codigos ? 10 : Math.max(14, Math.min(40, Math.max(...claves.map(k => String(k).length)) + 2));
   for (let c = 2; c <= ultimaCol; c++) ws.getColumn(c).width = 11;
   ws.getRow(FG).height = 22;
-  return libro;
+}
+
+const corta = dim => dim.replaceAll('Nº ', '').toLowerCase();
+/** Agrupa filas { grupo, n, o } y devuelve los mapas de cada año por grupo. */
+function sumarGrupos(filas) {
+  const N = new Map(), O = new Map();
+  for (const f of filas) {
+    if (!N.has(f.grupo)) { N.set(f.grupo, cero()); O.set(f.grupo, cero()); }
+    sumar(N.get(f.grupo), f.n); sumar(O.get(f.grupo), f.o);
+  }
+  return { N, O };
 }
 
 export default {
@@ -180,7 +203,8 @@ export default {
     'Saca de Avelon el <b>informe de stock</b> de cada año, a la misma fecha y <b>agrupado igual</b> los dos (por Nº Tienda, Marca, Familia…). La tabla sale por esa columna.',
     'Tienen que venir <code>Uds. Pendts.</code>, <code>Uds. Dispuestas</code>, <code>Uds. Vend.</code> y <code>Uds. Stock.</code>. El resto de columnas da igual.',
     'Pon el <b>año en el nombre</b> de cada archivo (p. ej. «STOCK A 16 SEPTIEMBRE 2026.xlsx»). Si no lo lleva, escríbelo abajo.',
-    'Si el informe viene en dos niveles (p. ej. Zonas y dentro Nº Tienda), elige abajo si lo quieres por el detalle o por el grupo.',
+    'Para poder <b>filtrar por zona</b>, saca los dos informes agrupados por <b>Zonas y dentro Nº Tienda</b>. Con eso vale para todo: no hace falta bajar también el de tienda.',
+    'Al generar sale un <b>panel para filtrar</b> por una o varias zonas y tiendas, y un botón para descargar solo lo filtrado.',
     'La herramienta comprueba que la suma cuadra con el <b>Total General</b> de cada informe y avisa si no.',
   ],
   entradas: [
@@ -188,10 +212,6 @@ export default {
     { id: 'viejo', etiqueta: 'Stock del año anterior', ayuda: 'Ej.: STOCK A 16 SEPTIEMBRE 2025.xlsx' },
   ],
   opciones: [
-    {
-      id: 'nivel', etiqueta: 'Si el informe viene en dos niveles', tipo: 'select', defecto: 'detalle',
-      valores: [{ valor: 'detalle', texto: 'Por el detalle (p. ej. Nº Tienda)' }, { valor: 'grupo', texto: 'Por el grupo (p. ej. Zonas)' }],
-    },
     { id: 'anioNuevo', etiqueta: 'Año actual (si no va en el nombre)', tipo: 'texto', ejemplo: 'Ej.: 2026' },
     { id: 'anioViejo', etiqueta: 'Año anterior (si no va en el nombre)', tipo: 'texto', ejemplo: 'Ej.: 2025' },
   ],
@@ -204,10 +224,10 @@ export default {
     if (anioN === anioO) throw new Error(`Los dos archivos salen como ${anioN}. Revisa que no sean el mismo o escribe los años en las casillas de abajo.`);
 
     avisar(`Leyendo ${nuevo.name}…`);
-    const A = leerInforme(await leerLibro(nuevo, { fechas: false }), nuevo.name, opciones.nivel);
+    const A = leerInforme(await leerLibro(nuevo, { fechas: false }), nuevo.name);
     avisar(`  ${A.dim}: ${ent(A.datos.size)} filas.`);
     avisar(`Leyendo ${viejo.name}…`);
-    const B = leerInforme(await leerLibro(viejo, { fechas: false }), viejo.name, opciones.nivel);
+    const B = leerInforme(await leerLibro(viejo, { fechas: false }), viejo.name);
     avisar(`  ${B.dim}: ${ent(B.datos.size)} filas.`);
     if (normalizar(A.dim) !== normalizar(B.dim)) {
       throw new Error(`Los dos informes no están agrupados igual: «${nuevo.name}» va por ${A.dim} y «${viejo.name}» por ${B.dim}. Saca los dos igual.`);
@@ -228,11 +248,36 @@ export default {
     if (dN && dO && dN !== dO) avisos.push(`Los informes son de días distintos (${dN} y ${dO}): lo suyo es comparar la misma fecha.`);
 
     const claves = [...new Set([...A.datos.keys(), ...B.datos.keys()])].sort(ordenar);
+    const dimCorta = corta(A.dim), dimGrupo = A.dimGrupo || B.dimGrupo;
+    // Grupo (zona) de cada tienda: manda el informe del año actual, para comparar las mismas tiendas en los dos años.
+    const conGrupos = !!dimGrupo && (!A.dimGrupo || !!A.grupoDe) && (!B.dimGrupo || !!B.grupoDe);
+    const SIN = 'Sin zona';
+    const grupoDe = k => (conGrupos ? A.grupoDe?.get(k) ?? B.grupoDe?.get(k) ?? SIN : null);
+    const filas = claves.map(k => ({ clave: k, grupo: grupoDe(k), n: A.datos.get(k) || cero(), o: B.datos.get(k) || cero() }));
+    if (conGrupos) {
+      if (!A.dimGrupo || !B.dimGrupo) avisos.push(`Solo «${(A.dimGrupo ? nuevo : viejo).name}» trae ${corta(dimGrupo)}: se usa para los dos años.`);
+      const cambian = claves.filter(k => A.grupoDe?.has(k) && B.grupoDe?.has(k) && A.grupoDe.get(k) !== B.grupoDe.get(k));
+      if (cambian.length) avisos.push(`Han cambiado de ${corta(dimGrupo)} y salen con la de ${anioN} en los dos años: ${cambian.map(k => `${k} (de ${B.grupoDe.get(k)} a ${A.grupoDe.get(k)})`).join(', ')}.`);
+    }
+    const grupos = conGrupos ? [...new Set(filas.map(f => f.grupo))].sort(ordenarGrupos) : [];
+
+    /** Excel con las filas pedidas: hoja por tienda (como la skill) y, si hay zonas, otra por zona. */
+    const sacarExcel = async (lista, texto = '') => {
+      const libro = nuevoLibro();
+      const deFiltro = { filtro: texto, anioN, anioO };
+      const enN = lista.filter(f => A.datos.has(f.clave)), enO = lista.filter(f => B.datos.has(f.clave));
+      ponerHoja(libro, { ...deFiltro, dim: A.dim, claves: lista.map(f => f.clave), N: new Map(enN.map(f => [f.clave, f.n])), O: new Map(enO.map(f => [f.clave, f.o])) });
+      let G = null;
+      if (conGrupos) G = sumarGrupos(lista);
+      else if (A.dimGrupo && B.dimGrupo && lista.length === filas.length) G = { N: A.porGrupo, O: B.porGrupo };
+      if (G) ponerHoja(libro, { ...deFiltro, nombreHoja: nombreArchivo(`Por ${corta(dimGrupo)}`).slice(0, 31), dim: dimGrupo, claves: [...new Set([...G.N.keys(), ...G.O.keys()])].sort(ordenarGrupos), ...G });
+      return {
+        nombre: nombreArchivo(`Comparativo stock por ${dimCorta} ${dN ? dN + ' ' : ''}${anioN} vs ${anioO}${texto ? ' - ' + texto : ''}`) + '.xlsx',
+        blob: await libroABlob(libro),
+      };
+    };
     avisar('Montando el Excel…');
-    const libro = montarLibro({ dim: A.dim, N: A.datos, O: B.datos, claves, anioN, anioO });
-    const dimCorta = A.dim.replaceAll('Nº ', '').toLowerCase();
-    const nombre = nombreArchivo(`Comparativo stock por ${dimCorta} ${dN ? dN + ' ' : ''}${anioN} vs ${anioO}.xlsx`);
-    const blob = await libroABlob(libro);
+    const { nombre, blob } = await sacarExcel(filas);
 
     const TN = total(A.datos), TO = total(B.datos), dif = stockTotal(TN) - stockTotal(TO);
     const difs = claves.map(k => ({ k, d: stockTotal(A.datos.get(k) || cero()) - stockTotal(B.datos.get(k) || cero()) }));
@@ -246,6 +291,7 @@ export default {
       mensaje: `Comparativo por ${dimCorta} listo: ${ent(claves.length)} filas · stock total ${ent(stockTotal(TN))} uds. en ${anioN} y ${ent(stockTotal(TO))} en ${anioO} · ${signo(dif)} uds.${pct}`,
       avisos,
       descargas: [{ nombre, blob }],
+      panel: crearPanel({ filas, grupos, dim: A.dim, dimGrupo, anioN, anioO, fila, sumar, cero, excel: ({ filas: l, texto }) => sacarExcel(l, texto) }),
       resumenHtml: `<table><thead><tr><th>Año</th><th class="num">Pendientes</th><th class="num">Dispuestas</th><th class="num">Vendidas</th>
         <th class="num">Stock</th><th class="num">Stock total</th><th>¿Cuadra?</th></tr></thead><tbody>${tr(anioN, TN, A)}${tr(anioO, TO, B)}</tbody></table>
         <p><b>${ent(bajan.length)}</b> bajan y <b>${ent(suben.length)}</b> suben.<br>Mayores caídas: ${lista(bajan)}.<br>Mayores subidas: ${lista(suben)}.</p>`,

@@ -180,6 +180,8 @@ async function pintarHerramienta(ficha) {
       const segundos = ((performance.now() - t0) / 1000).toFixed(1);
       estado.textContent = `Hecho en ${segundos} s.`;
       resultado.replaceChildren(pintarResultado(r));
+      // Panel interactivo propio de la herramienta (opcional).
+      if (r?.panel) resultado.append(r.panel({ el, descargar }));
     } catch (e) {
       console.error(e);
       estado.textContent = '';
