@@ -56,7 +56,7 @@ export const catalogo = [
     id: 'comparativo-de-stock',
     grupo: 'Stock y logística',
     nombre: 'Comparativo de stock',
-    resumen: 'Dos informes de stock por tienda, marca o familia: pendientes, vendidas y stock total.',
+    resumen: 'Stock de dos temporadas con filtros de regional, zona, tienda, familia, marca y sección.',
     cargar: () => import('./comparativo-de-stock.js'),
   },
   {

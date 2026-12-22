@@ -1,138 +1,155 @@
-// Panel interactivo del comparativo de stock: filtra por una o varias zonas y por una o varias tiendas
-// (o marcas, familias…, según lo que traiga el informe) y descarga en Excel lo que se está viendo.
+// Panel interactivo del comparativo de stock, con el diseño del «comparable interactivo» de RKS: seis filtros en los que
+// se pueden marcar varios valores a la vez, tarjetas y una sola tabla.
+import { calcular, columnas, disponibles, nombreTienda } from './comparativo-de-stock-modelo.js';
+import { repartoFiltros } from './comparativo-de-stock-excel.js';
 
-const sinTildes = s => String(s ?? '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim();
+const sinTildes = s => String(s ?? '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim();
 const ent = n => Math.round(n).toLocaleString('es-ES', { useGrouping: 'always' });
+const uds = n => (n === null ? '' : Math.round(n) === 0 ? '-' : ent(n));
 const signo = n => (n > 0 ? '+' : '') + ent(n);
-const pct = v => (v === null ? '' : (v * 100).toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: 'exceptZero' }) + ' %');
+const dec = (v, sg) => v.toLocaleString('es-ES', { minimumFractionDigits: 1, maximumFractionDigits: 1, signDisplay: sg ? 'exceptZero' : 'auto' });
+const pct = (v, sg = false) => (v === null ? '' : `${dec(v * 100, sg)} %`);
+const pp = v => (v === null ? '' : `${dec(v, true)} pp`);
+const FORMATO = [...Array(10).fill(uds), signo, v => pct(v, true), v => pct(v), v => pct(v), pp];
+const SEMAFORO = new Set([10, 11, 14]), INICIO = new Set([0, 2, 4, 6, 8, 12]);
+const PLURAL = { regional: 'regionales', zona: 'zonas', tienda: 'tiendas', familia: 'familias', marca: 'marcas', seccion: 'secciones' };
+const tono = v => (v > 0 ? ' sube' : v < 0 ? ' baja' : '');
 
-/**
- * Selector múltiple. Si todos los valores llevan un número («7», «Zona 4») se puede escribir la lista
- * («7, 35, 120»); si son textos (marcas, familias), lo que se escribe busca en la lista.
- */
-function selector(el, { titulo, claves, ejemplo, alCambiar }) {
-  const numeros = claves.map(k => (String(k).match(/\d+/g) || []));
-  const conNumero = numeros.every(n => n.length === 1) && new Set(numeros.map(n => +n[0])).size === claves.length;
-  const porNumero = new Map(conNumero ? claves.map((k, i) => [+numeros[i][0], k]) : []);
-  const elegidas = new Set();
-  const nota = el('span', { class: 'panel-nota', role: 'status' });
-  const botones = new Map(claves.map(k => [k, el('button', {
-    type: 'button', class: 'ficha', 'aria-pressed': 'false',
-    onclick: () => { if (!elegidas.delete(k)) elegidas.add(k); if (conNumero) escribir(); nota.textContent = ''; pintar(); alCambiar(); },
-  }, String(k))]));
-  const caja = el('input', {
-    type: conNumero ? 'text' : 'search', placeholder: conNumero ? ejemplo : 'Buscar en la lista…', 'aria-label': titulo, oninput: leer,
-  });
-  const escribir = () => { caja.value = claves.filter(k => elegidas.has(k)).map(k => String(k).match(/\d+/)[0]).join(', '); };
-  const pintar = () => botones.forEach((b, k) => b.setAttribute('aria-pressed', String(elegidas.has(k))));
-  function leer() {
-    if (!conNumero) {
-      const t = sinTildes(caja.value);
-      botones.forEach((b, k) => { b.hidden = !!t && !sinTildes(k).includes(t); });
-      return;
-    }
-    const pedidos = [...new Set((caja.value.match(/\d+/g) || []).map(Number))];
-    elegidas.clear();
-    pedidos.forEach(n => { if (porNumero.has(n)) elegidas.add(porNumero.get(n)); });
-    const faltan = pedidos.filter(n => !porNumero.has(n));
-    nota.textContent = faltan.length ? `No está en los informes: ${faltan.join(', ')}` : '';
-    pintar();
-    alCambiar();
-  }
-  return {
-    elegidas,
-    limpiar() { elegidas.clear(); caja.value = ''; nota.textContent = ''; botones.forEach(b => { b.hidden = false; }); pintar(); },
-    nodo: el('div', { class: 'panel-filtro' }, el('strong', {}, titulo), caja, nota, el('div', { class: 'fichas' }, [...botones.values()])),
-  };
-}
-
-/**
- * `filas`: [{ clave, grupo, n, o }] ya ordenadas (grupo = zona, o null si el informe no la trae).
- * `grupos`: zonas ordenadas. `fila(n, o)` devuelve las 12 columnas; `sumar` y `cero`, las del comparativo.
- * `excel({ filas, texto })` devuelve { nombre, blob } con las filas que se le pasan.
- */
-export function crearPanel({ filas, grupos, dim, dimGrupo, anioN, anioO, fila, sumar, cero, excel }) {
+export function crearPanel({ modelo, ant, act, subtitulo, excel }) {
   return ({ el, descargar }) => {
-    const titulo = d => (/^zonas?$/i.test(d) ? 'Zonas' : d);
-    const plural = n => (/tienda/i.test(dim) ? (n === 1 ? 'tienda' : 'tiendas') : (n === 1 ? 'fila' : 'filas'));
-    const porGrupo = grupos.length ? selector(el, { titulo: titulo(dimGrupo), claves: grupos, ejemplo: 'Ej.: 4, 7', alCambiar: pintar }) : null;
-    const porClave = selector(el, { titulo: dim, claves: filas.map(f => f.clave), ejemplo: 'Ej.: 7, 35, 120', alCambiar: pintar });
-    const soloGrupos = porGrupo ? el('input', { type: 'checkbox', onchange: pintar }) : null;
-    const resumen = el('div', { class: 'cifras' });
-    const tabla = el('div', { class: 'tabla-scroll panel-tabla', tabindex: '0', role: 'region', 'aria-label': 'Tabla filtrada' });
-    const error = el('div');
-    const boton = el('button', { type: 'button', class: 'boton', onclick: bajar }, 'Descargar Excel de lo filtrado');
-    const total = l => l.reduce((t, f) => ({ n: sumar(t.n, f.n), o: sumar(t.o, f.o) }), { n: cero(), o: cero() });
+    const sel = Object.fromEntries(modelo.dims.map(d => [d.id, new Set()]));
+    let vista = modelo.inicial;
+    const etiqueta = (d, n) => (d.id === 'tienda' ? nombreTienda(d.valores[n]) : d.valores[n]);
 
-    /** Lo elegido se suma: las tiendas de las zonas marcadas más las tiendas sueltas. Sin nada elegido, todo. */
-    function visibles() {
-      const g = porGrupo?.elegidas, k = porClave.elegidas;
-      return !g?.size && !k.size ? filas : filas.filter(f => g?.has(f.grupo) || k.has(f.clave));
-    }
-    function tr(etiqueta, { n, o }, clase) {
-      return el('tr', { class: clase }, el('th', { scope: 'row' }, etiqueta), fila(n, o).map((v, i) => {
-        const color = i >= 10 && v ? (v > 0 ? ' sube' : ' baja') : '';
-        return el('td', { class: `num${i >= 8 ? ' fuerte' : ''}${color}` }, i === 11 ? pct(v) : i === 10 ? signo(v) : ent(v));
-      }));
-    }
-    function pintar() {
-      const lista = visibles(), t = total(lista), v = fila(t.n, t.o);
-      const cifra = (nombre, valor, clase = '') => el('div', { class: 'cifra' }, el('span', {}, nombre), el('strong', { class: clase }, valor));
-      const tono = v[10] > 0 ? 'sube' : v[10] < 0 ? 'baja' : '';
-      resumen.replaceChildren(
-        cifra(lista.length === filas.length ? 'Se ve todo' : 'Filtrado', `${ent(lista.length)} ${plural(lista.length)}`),
-        cifra(`Stock total ${anioN}`, ent(v[8])), cifra(`Stock total ${anioO}`, ent(v[9])),
-        cifra('Diferencia', `${signo(v[10])} uds.`, tono), cifra('Variación', pct(v[11]) || '—', tono));
-
-      const cuerpo = [];
-      if (porGrupo) {
-        for (const g of grupos) {
-          const suyas = lista.filter(f => f.grupo === g);
-          if (!suyas.length) continue;
-          const todas = filas.filter(f => f.grupo === g).length;
-          const cuantas = suyas.length === todas ? `${todas}` : `${suyas.length} de ${todas}`;
-          cuerpo.push(tr(`${g} (${cuantas} ${plural(todas)})`, total(suyas), 'grupo-fila'));
-          if (!soloGrupos.checked) cuerpo.push(...suyas.map(f => tr(String(f.clave), f)));
+    // ---------- filtros ----------
+    const filtros = repartoFiltros(modelo.dims).map(d => (d.id ? filtro(d) : { nodo: el('div', { class: 'cmp-filtro' },
+      el('span', { class: 'cmp-etiqueta' }, d.titulo), el('button', { type: 'button', class: 'cmp-celda vacia', disabled: true }, 'No viene en el informe')) }));
+    function filtro(d) {
+      const id = `cmp-${d.id.replace(/\W/g, '_')}`;
+      const boton = el('button', { type: 'button', class: 'cmp-celda', 'aria-expanded': 'false', 'aria-controls': id, onclick: () => abrir(!caja.classList.contains('abierta')) });
+      const buscar = el('input', { type: 'search', placeholder: d.id === 'tienda' ? 'Busca, o escribe varias: 7, 35, 401' : 'Buscar…', 'aria-label': `Buscar en ${d.titulo}`, oninput: listar, onkeydown: e => { if (e.key === 'Enter') { e.preventDefault(); marcarBuscadas(); } } });
+      const lista = el('div', { class: 'cmp-lista' });
+      const caja = el('div', { class: 'cmp-desplegable', id, role: 'group', 'aria-label': d.titulo }, buscar,
+        el('div', { class: 'cmp-acciones' },
+          el('button', { type: 'button', onclick: marcarBuscadas }, 'Marcar las que se ven'),
+          el('button', { type: 'button', onclick: () => { sel[d.id].clear(); buscar.value = ''; cambio(); } }, 'TODAS')), lista);
+      const nodo = el('div', { class: 'cmp-filtro' }, el('span', { class: 'cmp-etiqueta' }, d.titulo), boton, caja);
+      nodo.addEventListener('keydown', e => { if (e.key === 'Escape') { abrir(false); boton.focus(); } });
+      let visibles = [];
+      function abrir(si) {
+        filtros.forEach(x => x.cerrar?.());
+        if (!si) return;
+        caja.classList.add('abierta'); boton.setAttribute('aria-expanded', 'true'); buscar.value = ''; listar(); buscar.focus();
+      }
+      /** «7, 35, 401» busca esas tiendas o zonas exactas; cualquier otro texto, lo que lo contenga. */
+      function coincide() {
+        const t = sinTildes(buscar.value);
+        if (!t) return () => true;
+        const partes = t.split(/[,;]+/).map(x => x.trim()).filter(Boolean);
+        if ((d.id === 'tienda' || d.id === 'zona') && partes.length && partes.every(x => /^(t|z|zona)? ?\d+$/.test(x))) {
+          const nums = new Set(partes.map(x => +x.match(/\d+/)[0]));
+          return n => nums.has(+(d.valores[n].match(/\d+/) || [NaN])[0]);
         }
-      } else cuerpo.push(...lista.map(f => tr(String(f.clave), f)));
-      cuerpo.push(tr('Total', t, 'total-fila'));
-
-      const bloques = [['Uds. pendientes', 2], ['Uds. dispuestas', 2], ['Uds. vendidas', 2], ['Uds. stock', 2], ['Uds. STOCK TOTAL', 4]];
-      tabla.replaceChildren(el('table', {},
-        el('thead', {},
-          el('tr', {}, el('th', { rowspan: 2, scope: 'col' }, porGrupo ? `${titulo(dimGrupo)} / ${dim}` : dim), bloques.map(([b, c]) => el('th', { colspan: c, scope: 'colgroup' }, b))),
-          el('tr', {}, bloques.flatMap(([, c]) => [anioN, anioO, 'Dif. uds.', 'Var. %'].slice(0, c).map(x => el('th', { class: 'num', scope: 'col' }, x))))),
-        el('tbody', {}, cuerpo)));
-      error.replaceChildren();
+        return n => sinTildes(etiqueta(d, n)).includes(t);
+      }
+      function listar() {
+        const ok = coincide();
+        visibles = disponibles(modelo, sel, d.id).filter(ok);
+        lista.replaceChildren(...visibles.map(n => el('label', {}, el('input', { type: 'checkbox', checked: sel[d.id].has(n), onchange: e => {
+          if (e.target.checked) sel[d.id].add(n); else sel[d.id].delete(n);
+          cambio(d.id);
+        } }), el('span', {}, etiqueta(d, n)))));
+        if (!visibles.length) lista.append(el('p', { class: 'cmp-nada' }, 'Nada con ese texto.'));
+      }
+      function marcarBuscadas() { visibles.forEach(n => sel[d.id].add(n)); cambio(); }
+      return {
+        nodo, dentro: x => nodo.contains(x),
+        cerrar() { caja.classList.remove('abierta'); boton.setAttribute('aria-expanded', 'false'); },
+        refrescar(origen) {
+          const s = [...sel[d.id]].sort((a, b) => a - b).map(n => d.valores[n]);
+          boton.textContent = !s.length ? 'TODAS' : s.join(', ').length <= 22 ? s.join(', ') : `${s.length} ${PLURAL[d.id] || 'elegidas'}`;
+          boton.title = s.join(', ');
+          boton.classList.toggle('activa', s.length > 0);
+          if (caja.classList.contains('abierta') && origen !== d.id) listar();
+        },
+      };
     }
-    function textoFiltro() {
-      const partes = [...grupos.filter(g => porGrupo.elegidas.has(g)).map(String),
-        ...filas.filter(f => porClave.elegidas.has(f.clave)).map(f => (/tienda/i.test(dim) ? `T${f.clave}` : String(f.clave)))];
-      if (!partes.length) return '';
-      return partes.length <= 6 ? partes.join(', ') : `${visibles().length} ${plural(2)}`;
+
+    // ---------- vista, tarjetas y tabla ----------
+    const botonesVista = modelo.vistas.map(v => el('button', { type: 'button', onclick: () => { vista = v.id; pintar(); } }, v.titulo));
+    const tarjetas = el('div', { class: 'cmp-tarjetas' });
+    const tabla = el('div', { class: 'cmp-tabla', tabindex: '0', role: 'region', 'aria-label': 'Comparativo de stock' });
+    const estado = el('span', { class: 'cmp-estado', role: 'status' });
+    const boton = el('button', { type: 'button', class: 'boton', onclick: bajar }, 'Descargar Excel interactivo');
+
+    function cambio(origen) {
+      // Al cambiar regional o zona se quitan las zonas y tiendas marcadas que ya no caben.
+      for (const id of ['zona', 'tienda']) {
+        if (!sel[id]?.size) continue;
+        const ok = new Set(disponibles(modelo, sel, id));
+        for (const n of [...sel[id]]) if (!ok.has(n)) sel[id].delete(n);
+      }
+      filtros.forEach(x => x.refrescar?.(origen));
+      pintar();
+    }
+    function tarjeta(titulo, a, n, esPct) {
+      const dif = esPct ? (a === null || n === null ? null : (n - a) * 100) : n - a, v = a > 0 && n !== null ? n / a - 1 : null;
+      const color = esPct || titulo === 'STOCK TOTAL' ? tono(dif) : '';
+      const ver = x => (esPct ? pct(x) : ent(x));
+      return el('div', { class: 'cmp-tarjeta' }, el('h3', {}, titulo), el('strong', {}, n === null ? '—' : ver(n)),
+        el('dl', {}, el('dt', {}, ant), el('dd', {}, a === null ? '—' : ver(a)),
+          el('dt', {}, 'Dif.'), el('dd', { class: color }, dif === null ? '—' : esPct ? pp(dif) : signo(dif)),
+          el('dt', {}, 'Var.'), el('dd', { class: color }, v === null ? '—' : pct(v, true))));
+    }
+    const fila = (it, clase) => el('tr', { class: clase }, el('th', { scope: 'row' }, it.etiqueta), columnas(it.s).map((v, i) =>
+      el('td', { class: `${INICIO.has(i) ? 'ini' : ''}${i === 8 || i === 9 ? ' fuerte' : ''}${SEMAFORO.has(i) && v ? tono(v) : ''}` }, FORMATO[i](v))));
+    function pintar() {
+      const { vista: v, total, items } = calcular(modelo, sel, vista);
+      const T = columnas(total);
+      botonesVista.forEach((b, i) => b.setAttribute('aria-pressed', String(modelo.vistas[i].id === vista)));
+      tarjetas.replaceChildren(tarjeta('STOCK TOTAL', T[8], T[9]), tarjeta('STOCK EN TIENDA', T[6], T[7]), tarjeta('UDS. PENDIENTES', T[0], T[1]),
+        tarjeta('UDS. VENDIDAS', T[4], T[5]), tarjeta('% V/C', T[12], T[13], true));
+      const grupos = [['PENDIENTES', 2], ['DISPUESTAS', 2], ['VENDIDAS', 2], ['STOCK', 2], ['STOCK TOTAL', 4], ['% V/C', 3]];
+      tabla.replaceChildren(items.length ? el('table', {},
+        el('thead', {}, el('tr', {}, el('th', { rowspan: 2, scope: 'col' }, v.cabecera), grupos.map(([g, c]) => el('th', { colspan: c, scope: 'colgroup' }, g))),
+          el('tr', {}, grupos.flatMap(([, c]) => [ant, act, ...(c === 4 ? ['Dif. uds.', 'Var. %'] : c === 3 ? ['Dif. pp'] : [])].map(x => el('th', { scope: 'col' }, x)))),
+          fila({ etiqueta: 'TOTAL', s: total }, 'cmp-total')),
+        el('tbody', {}, items.map(it => fila(it, it.tipo === 'g' ? 'cmp-grupo' : it.tipo === 'h' ? 'cmp-hija' : '')))) : el('p', { class: 'cmp-nada' }, 'No hay datos con estos filtros.'));
+      const tiendas = items.filter(it => it.tipo === 'h').length;
+      estado.textContent = tiendas ? `Se ven ${ent(tiendas)} ${tiendas === 1 ? 'tienda' : 'tiendas'} de ${ent(items.length - tiendas)} ${items.length - tiendas === 1 ? 'zona' : 'zonas'}` : `Se ven ${ent(items.length)} filas`;
     }
     async function bajar() {
       boton.disabled = true;
+      const antes = estado.textContent;
+      estado.textContent = 'Preparando el Excel…';
+      await new Promise(r => setTimeout(r, 30));
       try {
-        const { nombre, blob } = await excel({ filas: visibles(), texto: textoFiltro() });
+        const { nombre, blob } = await excel(sel, vista);
         descargar(blob, nombre);
+        estado.textContent = antes;
       } catch (e) {
         console.error(e);
-        error.replaceChildren(el('div', { class: 'mensaje error' }, `No se ha podido sacar el Excel: ${e.message}`));
+        estado.textContent = `No se ha podido sacar el Excel: ${e.message}`;
       } finally { boton.disabled = false; }
     }
 
-    const nodo = el('section', { class: 'panel' },
-      el('h2', {}, 'Panel para filtrar'),
-      el('p', { class: 'panel-ayuda' }, porGrupo
-        ? 'Elige una o varias zonas y salen todas sus tiendas. También puedes añadir tiendas sueltas: se suman a las zonas marcadas. Sin nada elegido, sale todo.'
-        : 'Escribe o pulsa uno o varios valores. Sin nada elegido, sale todo.'),
-      el('div', { class: 'panel-filtros' }, porGrupo?.nodo, porClave.nodo),
-      el('div', { class: 'acciones' }, boton,
-        el('button', { type: 'button', class: 'boton secundario', onclick: () => { porGrupo?.limpiar(); porClave.limpiar(); pintar(); } }, 'Quitar filtros'),
-        soloGrupos ? el('label', { class: 'opcion check' }, soloGrupos, el('span', {}, 'Ver solo el total de cada zona')) : null),
-      error, resumen, tabla);
-    pintar();
+    const nodo = el('section', { class: 'cmp' },
+      el('header', { class: 'cmp-banda' },
+        el('h2', {}, `COMPARATIVO DE STOCK · ${act} vs ${ant} · RKS`),
+        el('div', {}, el('p', {}, subtitulo),
+          el('div', { class: 'cmp-temporadas' }, el('span', {}, 'Temporada anterior'), el('b', {}, ant), el('span', {}, 'Temporada actual'), el('b', {}, act)))),
+      el('div', { class: 'cmp-filtros' }, filtros.map(x => x.nodo)),
+      el('div', { class: 'cmp-barra' },
+        el('div', { class: 'cmp-vistas', role: 'group', 'aria-label': 'Ver tabla por' }, el('span', { class: 'cmp-etiqueta' }, 'VER TABLA POR'), botonesVista),
+        el('div', { class: 'cmp-botones' }, estado,
+          el('button', { type: 'button', class: 'boton secundario', onclick: () => { Object.values(sel).forEach(s => s.clear()); cambio(); } }, 'Quitar filtros'), boton)),
+      tarjetas, tabla);
+    const fuera = e => {
+      if (!nodo.isConnected) { document.removeEventListener('pointerdown', fuera); return; }
+      filtros.forEach(x => { if (x.dentro && !x.dentro(e.target)) x.cerrar(); });
+    };
+    document.addEventListener('pointerdown', fuera);
+    cambio();
     return nodo;
   };
 }
