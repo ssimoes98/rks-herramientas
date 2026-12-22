@@ -57,6 +57,7 @@ export const catalogo = [
     grupo: 'Stock y logística',
     nombre: 'Comparativo de stock',
     resumen: 'Dos informes de stock por tienda, marca o familia: pendientes, vendidas y stock total.',
+    cargar: () => import('./comparativo-de-stock.js'),
   },
   {
     id: 'transitos-pendientes-emparejar',
