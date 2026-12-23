@@ -1,5 +1,5 @@
 // Reglas de RKS para dar de alta artículos en Avelon (skill «alta-articulos-avelon»).
-// Aquí no hay ningún dato de proveedor ni de precios: eso va en el archivo de referencia, que no se publica.
+// Aquí no hay ningún dato de proveedor, coste ni margen: este código es público.
 
 export const NA = 'No assignado / desconocido';
 
@@ -145,17 +145,6 @@ const SEGUNDA_INVIERNO = new Set([...SEGUNDA_COMUN, 'BOTAS', 'BOTINES', 'CAMPERA
 export const periodoDe = (seccion, temporada) =>
   ((temporada || '')[0] === 'I' ? SEGUNDA_INVIERNO : SEGUNDA_VERANO).has(seccion) ? '2ª venta' : '1ª venta';
 
-export function subtemporadaDe(ficha, familia) {
-  if (!ficha) return NA;
-  if (ficha.s) return ficha.s;
-  const t = String(ficha.t || '');
-  if (/hombre/i.test(t)) return /HOMBRE|^MAN$/.test(familia || '') ? 'RETIRADA' : NA;
-  if (/ENGANCHE/.test(t)) return 'ENGANCHE';
-  if (/AC2/.test(t)) return 'AC2';
-  if (/_RP/.test(t)) return 'RETIRADA';
-  return NA;
-}
-
 // ---------- color ----------
 const PALABRAS_COLOR = Object.entries({
   NEGRO: 'NEGRO BLACK BLK BBK BKW BLACKBLACK NOIR NERO JET CAVIAR COAL', BLANCO: 'BLANCO WHITE WHT BLANC BIANCO OPTIC|WHITE BRIGHT|WHITE',
@@ -283,6 +272,20 @@ export function generoDe(textos) {
   }
   return null;
 }
+/** Tipo de producto por las tallas, cuando el texto no lo dice: letras = ropa, única = accesorio. */
+export function claseDeTallas(tallas) {
+  if (tallas.filter(t => /^(X{0,4}[SL]|M|\dXL)$/.test(t)).length >= 3) return 'ropa';
+  return tallas.length === 1 && tallas[0] === 'u' ? 'accesorios' : null;
+}
+/** Sin nada escrito, las tallas de la proforma dicen para quién es. */
+export function generoPorTallas(tallas) {
+  const n = tallas.map(t => Number(String(t).replace(',', '.'))).filter(x => x >= 16 && x <= 52);
+  if (n.length < 3) return null;
+  const min = Math.min(...n), max = Math.max(...n);
+  if (min <= 33 && max <= 41) return 'K';
+  if (min >= 34 && min <= 37 && max <= 43) return 'M';
+  return min >= 39 && max >= 44 ? 'H' : null;
+}
 export function taconDe(texto, seccion) {
   if (claseDe(seccion) !== 'calzado') return NA;
   const t = palabras(texto);
@@ -315,6 +318,11 @@ export function marcaPara(marca, clase, kids, fichas) {
   const suf = clase === 'calzado' ? (kids ? ' KIDS' : '') : SUFIJOS[clase];
   if (fichas.has(base + suf)) return base + suf;
   if (clase === 'intimo' && fichas.has(`${base} WEAR`)) return `${base} WEAR`;
+  // Casas cuya ropa o accesorios solo existen dentro de una línea: CALVIN KLEIN JEANS WEAR, KARL LAGERFELD IKONIK WEAR…
+  if (suf && clase !== 'calzado') {
+    const lineas = [...fichas.keys()].filter(m => m.startsWith(`${base} `) && m.endsWith(suf)).sort((x, y) => /IKONIK/.test(y) - /IKONIK/.test(x));
+    if (lineas.length) return lineas[0];
+  }
   const partes = base.split(' ');
   if (!fichas.has(base) && partes.length > 1) {
     const corta = partes.slice(0, -1).join(' ');

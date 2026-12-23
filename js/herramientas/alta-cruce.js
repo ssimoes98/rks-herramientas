@@ -1,96 +1,23 @@
-// Cruza lo leído de la proforma con lo que ya hay creado en Avelon (archivo de referencia) y propone la ficha de cada artículo.
+// Con lo leído de la proforma y lo que sabemos de cada marca, propone la ficha de cada artículo.
 import {
-  NA, norm, palabras, pvp95, sinSignos, gtinOk, esMedia, tallasDe, tallaRks, periodoDe, subtemporadaDe, coloresEn, alternativasColor,
-  materialDe, claseDe, claseFamilia, seccionDe, generoDe, taconDe, corteDe, marcaPara, familiaPara, FAMILIAS, SECCIONES, MATERIALES, COLORES,
+  NA, norm, palabras, pvp95, sinSignos, gtinOk, esMedia, tallasDe, tallaRks, periodoDe, coloresEn, alternativasColor,
+  materialDe, claseDe, claseFamilia, seccionDe, generoDe, generoPorTallas, claseDeTallas, TACONES, taconDe, corteDe, marcaPara, familiaPara, FAMILIAS, SECCIONES, MATERIALES, COLORES,
 } from './alta-reglas.js';
 
-// ---------- archivo de referencia ----------
-const CAMPOS_ART = ['Marca', 'Style', 'Color', 'Temporada', 'Coste', 'PVP', 'Seccion', 'Familia', 'Material', 'Tacon', 'Corte', 'Categoria', 'Periodo', 'Subtemporada', 'Descr'];
-
-export function prepararReferencia(datos) {
-  const arts = datos.arts.map(a => Object.fromEntries(CAMPOS_ART.map((c, i) => [c, a[i]])));
-  const porMarca = new Map(), materiales = new Map(), colores = new Map();
-  for (const x of arts) {
-    x.n = norm(x.Style);
-    x.nd = norm(x.Descr);
-    if (x.Seccion?.trim() === 'AUSTRALIANA') { x.Seccion = 'BOTINES'; x.antigua = true; } // sección que ya no se usa
-    if (!SECCIONES.includes(x.Seccion)) x.Seccion = SECCIONES.find(s => s.trim() === x.Seccion) || '';
-    if (x.Material === 'SINTÉTICO') x.Material = 'POLIPIEL';
-    if (!MATERIALES.includes(x.Material)) x.Material = '';
-    if (/^no as/i.test(x.Tacon)) x.Tacon = NA;
-    if (/^no as/i.test(x.Corte)) x.Corte = NA;
-    if (!porMarca.has(x.Marca)) porMarca.set(x.Marca, []);
-    porMarca.get(x.Marca).push(x);
-    if (x.Material) for (const k of [`${x.Marca}|${x.Seccion}`, `${x.Marca}|*`]) contar(materiales, k, x.Material);
-    if (x.nd && COLORES.includes(x.Color)) {
-      contar(colores, `${x.Marca.split(' ')[0]}|${x.nd}`, x.Color);
-      const c = palabras(x.Descr).split(' ')[0];
-      if (/\d/.test(c) || c === palabras(x.Descr)) contar(colores, `${x.Marca.split(' ')[0]}|#${norm(c)}`, x.Color);
-    }
-  }
-  // ¿La marca lleva el nombre del modelo en el Style («129825 SLIP INS»)?
-  const conNombre = new Map();
-  for (const [m, l] of porMarca) conNombre.set(m, l.filter(x => /^\S*\d\S*( \S*\d\S*)? [A-ZÁ-Ú'’]{3,}/i.test(x.Style)).length / l.length);
-  return {
-    fecha: datos.fecha, porMarca, materiales, colores, conNombre, eans: new Set(datos.eans || []),
-    fichas: new Map(datos.marcas.map(m => [m.m, m])), marcas: datos.marcas.map(m => m.m).sort((a, b) => a.localeCompare(b, 'es')), n: arts.length,
-  };
-}
-function contar(mapa, k, v) {
-  if (!mapa.has(k)) mapa.set(k, new Map());
-  mapa.get(k).set(v, (mapa.get(k).get(v) || 0) + 1);
-}
-const masComun = m => (m ? [...m].sort((a, b) => b[1] - a[1])[0] : null);
-
-/** Lee un XML de catálogo de Avelon (exportación o uno de los que se importan) para usarlo como referencia. */
-export function referenciaDeXml(xml, temporadaDefecto = '') {
-  const arts = new Map(), eans = [];
-  const deco = s => s.replace(/&lt;/g, '<').replace(/&gt;/g, '>').replace(/&apos;/g, "'").replace(/&quot;/g, '"').replace(/&amp;/g, '&');
-  for (const m of xml.matchAll(/<Item>([\s\S]*?)<\/Item>/g)) {
-    const g = {};
-    for (const c of m[1].matchAll(/<(\w+)>([^<]*)<\/\1>/g)) g[c[1]] = deco(c[2]);
-    const k = `${g.Brand}|${g.Style}|${g.Color}|${g.Season}`;
-    if (!arts.has(k)) {
-      arts.set(k, [(g.Brand || '').trim(), (g.Style || '').trim(), g.Color || '', g.Season || temporadaDefecto, +g.PurchasePrice || 0, +g.RetailPrice || 0,
-        g.Group1 || '', g.Group2 || '', g.Group3 || '', g.Group4 || '', g.Group5 || '', g.Group6 || '', g.Group7 || '', g.Group8 || '', g.SupplierInfo1 || '']);
-    }
-    if (gtinOk(g.EAN)) eans.push(g.EAN);
-  }
-  return { arts: [...arts.values()], eans };
-}
-
-/** Busca el modelo en Avelon: mismo artículo (modelo + color) o el mismo modelo en otro color. */
-function buscar(ref, marca, r) {
-  const base = marca.split(' ')[0];
-  const claves = [norm(r.modelo) + norm(r.tejido), norm(r.opcion)].filter(k => k.length >= 4);
-  if (!claves.length) return { mismo: null, modelo: null };
-  const marcas = [marca, ...[...ref.porMarca.keys()].filter(b => b !== marca && b.split(' ')[0] === base)];
-  for (const b of marcas) {
-    const c = (ref.porMarca.get(b) || []).filter(x => claves.some(k => x.n === k || x.n.startsWith(k) || (k.length >= 5 && x.n.includes(k))));
-    if (!c.length) continue;
-    const cc = norm(r.codcolor), ct = norm(r.color);
-    const h = c.find(x => cc && x.nd.startsWith(cc)) || c.find(x => ct && (x.nd === ct || x.nd.endsWith(ct) || (x.nd.length > 3 && ct.endsWith(x.nd))))
-      || c.find(x => ct && norm(x.Color) === ct);
-    // Un color de la misma temporada que se crea no sirve de modelo si hay otro con datos completos
-    const m = [...c].sort((x, y) => !!y.Seccion - !!x.Seccion)[0];
-    return { mismo: h || null, modelo: m };
-  }
-  return { mismo: null, modelo: null };
+// ---------- lo que ya sabemos de las marcas (datos/base-altas.js) ----------
+export function prepararBase(b) {
+  const fichas = new Map(b.marcas.map(([m, f, c, h, nombra]) => [m, { m, f, c, h: !!h, nombra }]));
+  return { fichas, marcas: [...fichas.keys()].sort((x, y) => x.localeCompare(y, 'es')), colores: b.colores, materiales: b.materiales, lineas: b.lineas };
 }
 
 const familiasDe = f => String(f?.f || '').replace(/SPORT\/CASUAL/g, 'SPORT-CASUAL').split('/').map(x => x.replace('SPORT-CASUAL', 'SPORT/CASUAL').trim()).filter(x => FAMILIAS.includes(x));
 const casa = m => m.replace(/ (WEAR|ACCESORIOS|KIDS|UNDERWEAR|ORANGE|GREEN|JEANS|ATHLEISURE|IKONIK)\b/g, '');
 const marcasDeLaCasa = (ref, marca) => ref.marcas.filter(m => casa(m) === casa(marca));
-/** Modelo nuevo de una línea conocida («KORE KUSHION»): la sección y el tacón que ya tienen sus hermanos en Avelon. */
+/** Línea conocida («KORE KUSHION»): la sección y el tacón que ya tienen sus hermanos en Avelon. */
 function porNombre(ref, marca, nombre) {
   const p = palabras(nombre).split(' ').filter(x => x.length >= 4 && !/\d/.test(x))[0];
-  if (!p) return null;
-  const l = marcasDeLaCasa(ref, marca).flatMap(m => ref.porMarca.get(m) || []).filter(x => x.Seccion && ` ${palabras(x.Style)} `.includes(` ${p} `));
-  if (l.length < 2) return null;
-  const c = new Map();
-  l.forEach(x => c.set(`${x.Seccion}|${x.Tacon}`, (c.get(`${x.Seccion}|${x.Tacon}`) || 0) + 1));
-  const [k, n] = masComun(c);
-  return n / l.length >= 0.6 ? { Seccion: k.split('|')[0], Tacon: k.split('|')[1] } : null;
+  const [Seccion, Tacon] = (ref.lineas[`${marca.split(' ')[0]}|${p}`] || '').split('|');
+  return SECCIONES.some(x => x.trim() === Seccion) ? { Seccion: SECCIONES.find(x => x.trim() === Seccion), Tacon } : null;
 }
 
 function descrDe(r, marca) {
@@ -104,23 +31,23 @@ function descrDe(r, marca) {
 }
 function colorDe(ref, marca, r) {
   const b = marca.split(' ')[0], cc = norm(r.codcolor), ct = norm(r.color);
-  const hist = masComun(ref.colores.get(`${b}|${cc}${ct}`)) || masComun(ref.colores.get(`${b}|${ct}`));
-  if (hist) return { color: hist[0], fuente: 'Avelon' };
+  const hist = ref.colores[`${b}|${cc}${ct}`] || ref.colores[`${b}|${ct}`];
+  if (COLORES.includes(hist)) return { color: hist, fuente: 'Avelon' };
   const c = coloresEn(r.color);
   if (c.length) return { color: c[0], fuente: 'proforma', otros: c.slice(1) };
-  const cod = cc && masComun(ref.colores.get(`${b}|#${cc}`));
-  if (cod) return { color: cod[0], fuente: 'código en Avelon' };
+  const cod = cc && ref.colores[`${b}|#${cc}`];
+  if (COLORES.includes(cod)) return { color: cod, fuente: 'código en Avelon' };
   const abr = coloresEn(r.codcolor);
   return abr.length ? { color: abr[0], fuente: 'código', otros: [] } : { color: '', fuente: '' };
 }
 
-/** Convierte lo leído en fichas de alta. `op`: marca, temporada, subtemporada, publico, familia, obs, medias. */
+/** Convierte lo leído en fichas de alta. `op`: marca (la identificada), temporada, subtemporada y obs. */
 export function proponer(leidos, op, ref) {
   const fichas = ref.fichas;
   const arts = leidos.map((r, i) => {
     const notas = [];
     const textoMarca = palabras(r.marca).replace(/^\d+ /, '');
-    // Marca: la elegida; si la proforma trae otra que también existe en Avelon (Grupo XTI: CAR, REF, KID…), manda la proforma
+    // Marca: la identificada en el pedido; si la proforma trae otra que también existe en Avelon (Grupo XTI: CAR, REF, KID…), manda la proforma
     const cod = { CAR: 'CARMELA', REF: 'REFRESH', KID: 'XTI KIDS', ESP: 'XTI KIDS', XTI: 'XTI' }[textoMarca];
     let marca = op.marca;
     // Pedido con varias marcas de la misma casa (Armani Exchange + EA7): manda la de la fila
@@ -129,75 +56,55 @@ export function proponer(leidos, op, ref) {
       if (otra && otra.split(' ')[0] !== marca.split(' ')[0]) marca = otra;
     }
     if (cod && /^(XTI|REFRESH|CARMELA|RKS BY XTI)/.test(marca) && !marca.startsWith(cod) && !/^(XTI BASICS|XTI SALA|REFRESH SALA|RKS BY XTI)$/.test(marca)) marca = cod;
-    const hallado = buscar(ref, marca, r);
-    const { modelo } = hallado;
-    let { mismo } = hallado;
-    const yaCreado = mismo && mismo.Temporada === op.temporada ? mismo : null;
-    if (mismo && !mismo.Seccion) mismo = null;
-    const base = mismo || (modelo?.Seccion ? modelo : null);
     const contexto = [r.nombre, r.tipo, r.genero, r.texto];
     // Una marca que solo hace calzado no puede dar «camiseta» por un «mid top»
     const clases = marcasDeLaCasa(ref, marca).some(m => familiasDe(fichas.get(m)).some(f => claseFamilia(f) === 'ropa')) ? null : new Set(['calzado', 'accesorios', 'intimo']);
-    const parecido = base ? null : porNombre(ref, marca, r.nombre);
-    let genero = op.publico || generoDe([r.genero, r.tipo, r.nombre, r.origen, r.texto]);
-    let seccion = base?.Seccion || seccionDe(contexto, op.temporada, clases) || parecido?.Seccion || (/^(SKECHERS|NIKE|NEW BALANCE|CONVERSE|HOKA)/.test(marca) ? 'DEPORTIVAS' : '');
-    if (op.familia && !base) {
-      const cl = claseFamilia(op.familia);
-      if (seccion && claseDe(seccion) !== cl) seccion = seccionDe(contexto, op.temporada) || '';
-    }
-    const clase = seccion ? claseDe(seccion) : claseFamilia(op.familia || fichas.get(marca)?.f?.split('/')[0]);
+    const parecido = porNombre(ref, marca, r.nombre);
+    let genero = generoDe([r.genero, r.tipo, r.nombre, r.origen, r.texto]) || generoPorTallas(Object.keys(r.tallas || {}));
+    let seccion = seccionDe(contexto, op.temporada, clases) || parecido?.Seccion || (/^(SKECHERS|NIKE|NEW BALANCE|CONVERSE|HOKA)/.test(marca) ? 'DEPORTIVAS' : '');
+    const clase = seccion ? claseDe(seccion) : claseDeTallas(Object.keys(r.tallas || {})) || (/^\d - TEXTIL\b/.test(r.tipo) ? 'ropa' : null) || claseFamilia(fichas.get(marca)?.f?.split('/')[0]);
     const kids = ['K', 'NIÑA', 'NIÑO'].includes(genero);
-    if (genero === 'U') { genero = /^EA7/.test(marca) || !/MODA|MUJER/.test(fichas.get(marca)?.f || 'MODA') ? 'H' : 'M'; if (genero === 'M') notas.push('Unisex: se crea una vez, en mujer 35-43'); }
-    if (!op.marcaFija) marca = mismo?.Marca || marcaPara(marca, clase, kids, fichas);
+    if (genero === 'U') { genero = /^EA7/.test(marca) || clase === 'ropa' || !/MODA|MUJER/.test(fichas.get(marca)?.f || 'MODA') ? 'H' : 'M'; if (genero === 'M') notas.push('Unisex: se crea una vez, en mujer 35-43'); }
+    if (marca === 'HUGO' && clase === 'calzado' && /\bORANGE\b/.test(palabras(r.texto)) && fichas.has('HUGO ORANGE')) marca = 'HUGO ORANGE';
+    marca = marcaPara(marca, clase, kids, fichas);
     const ficha = fichas.get(marca) || fichas.get(op.marca);
-    let familia = op.familia && claseFamilia(op.familia) === clase ? op.familia : '';
-    if (!familia && base && FAMILIAS.includes(base.Familia)) familia = base.Familia;
-    if (!familia && !genero && ficha) {
+    let familia = '';
+    if (!genero && ficha) {
       const f = familiasDe(ficha).filter(x => claseFamilia(x) === clase);
       if (f.length === 1) [familia] = f;
+      else if (clase === 'ropa' && f.length) { [familia] = f; notas.push('El pedido no dice si es de hombre o de mujer: comprobar la familia'); }
     }
     if (!familia && genero) familia = familiaPara(clase, genero, ficha) || '';
     if (familia === 'KIDS' && clase !== 'calzado') familia = '';
-    const c = mismo ? { color: mismo.Color, fuente: 'Avelon' } : colorDe(ref, marca, r);
+    const c = colorDe(ref, marca, r);
     const mp = materialDe(r.material, clase) || materialDe(r.color, clase) || materialDe(r.nombre, clase);
     let material = '', fuenteMat = '';
     if (clase === 'ropa' || clase === 'intimo') { material = 'TEXTIL'; fuenteMat = 'ropa'; }
     else if (mp && mp !== 'POLIPIEL') { material = mp; fuenteMat = 'proforma'; }
-    else if (base?.Material) { material = base.Material; fuenteMat = `Avelon ${base.Temporada}`; }
     else if (mp) { material = mp; fuenteMat = 'proforma (sintético)'; }
     else {
-      const m = masComun(ref.materiales.get(`${marca}|${seccion}`)) || masComun(ref.materiales.get(`${marca}|*`));
-      if (m) { material = m[0]; fuenteMat = 'lo habitual de la marca'; }
+      const m = ref.materiales[`${marca}|${seccion.trim()}`] || ref.materiales[`${marca}|*`];
+      if (MATERIALES.includes(m)) { material = m; fuenteMat = 'lo habitual de la marca'; }
     }
     if (seccion === 'GORRA' && material !== 'TEXTIL') { material = 'TEXTIL'; fuenteMat = 'gorra'; }
-    if (mismo?.Material && mismo.Material !== material) notas.push(`En ${mismo.Temporada} el material era ${mismo.Material}`);
-    const tacon = clase !== 'calzado' ? NA : base && base.Tacon !== NA && base.Tacon ? base.Tacon : parecido?.Tacon && parecido.Tacon !== NA && taconDe(r.tipo, seccion) === 'PLANO' ? parecido.Tacon : taconDe(r.tipo, seccion);
-    const corte = clase === 'calzado' ? 'SIN DEFINIR' : clase !== 'ropa' ? NA : base?.Corte || corteDe(`${r.tipo} ${r.nombre}`, seccion);
-    const categoria = familia === 'KIDS' ? (['NIÑA', 'NIÑO'].includes(genero) ? genero : /^NIÑ/.test(base?.Categoria || '') ? base.Categoria : '')
-      : /por foto/.test(ficha?.c || '') ? '' : ficha?.c || base?.Categoria || '';
+    const tacon = clase !== 'calzado' ? NA : TACONES.includes(parecido?.Tacon) && taconDe(r.tipo, seccion) === 'PLANO' ? parecido.Tacon : taconDe(r.tipo, seccion);
+    const corte = clase === 'calzado' ? 'SIN DEFINIR' : clase !== 'ropa' ? NA : corteDe(`${r.tipo} ${r.nombre}`, seccion);
+    const categoria = familia === 'KIDS' ? (['NIÑA', 'NIÑO'].includes(genero) ? genero : '')
+      : /por foto/.test(ficha?.c || '') ? '' : ficha?.c || '';
     let periodo = seccion ? periodoDe(seccion, op.temporada) : '';
-    if (base && op.temporada[0] === 'V' && base.Temporada[0] === 'V' && base.Periodo && !/^no as/i.test(base.Periodo)) periodo = base.Periodo;
     // Precios
     let coste = Math.round((r.coste || 0) * 100) / 100, pvp = 0, origen = 'proforma';
-    if (!coste && base?.Coste > 0) { coste = base.Coste; notas.push(`Sin coste en la proforma: el de ${base.Temporada}`); }
     if (r.pvp > 0) { pvp = pvp95(r.pvp); if (Math.abs(pvp - r.pvp) > 0.001) origen = 'redondeado a ,95'; }
-    else if (base?.PVP > 0) { pvp = base.PVP; origen = `Avelon ${base.Temporada}`; notas.push(`Sin PVP en la proforma: el de ${base.Temporada}`); }
-    else if (ficha?.k && coste) { pvp = pvp95(coste * ficha.k); origen = `coste × ${String(ficha.k).replace('.', ',')}`; notas.push('PVP calculado con el margen de la marca'); }
-    if (mismo?.PVP > 0 && Math.abs(mismo.PVP - pvp) > 0.01) notas.push(`PVP en ${mismo.Temporada}: ${mismo.PVP.toFixed(2).replace('.', ',')}`);
+    else { origen = 'falta'; notas.push('La proforma no trae PVP: escribirlo'); }
     // Style
     const codigo = sinSignos(r.tejido ? `${r.modelo} ${r.tejido}` : r.modelo).toUpperCase();
-    let style = modelo?.Style || '';
+    let style;
     const porOpcion = r.opcion && norm(r.opcion) !== norm(r.modelo) && /^(CALVIN|TOMMY|POLO)/.test(marca);
-    if (porOpcion && !mismo) style = '';
-    if (!style) {
-      const m = marcaPara(marca, clase, kids, fichas);
-      const nombra = Math.max(ref.conNombre.get(marca) || 0, ref.conNombre.get(m) || 0) > 0.5;
-      style = porOpcion ? sinSignos(r.opcion).toUpperCase() : codigo;
-      const nom = sinSignos(r.nombre.replace(/\(.*$/, '')).toUpperCase().replace(/[^A-Z0-9'’&À-Ý ]/g, '').trim();
-      if (nombra && nom && !norm(style).includes(norm(nom)) && !coloresEn(nom).length) style = `${style} ${nom}`.slice(0, 50).trim();
-    }
-    if (yaCreado) notas.push(`Ya está creado en Avelon en ${op.temporada}`);
-    if (base?.antigua) notas.push('En Avelon estaba en AUSTRALIANA, que ya no se usa: comprobar la sección');
+    const m = marcaPara(marca, clase, kids, fichas);
+    const nombra = Math.max(fichas.get(marca)?.nombra || 0, fichas.get(m)?.nombra || 0) > 0.5;
+    style = porOpcion ? sinSignos(r.opcion).toUpperCase() : codigo;
+    const nom = sinSignos(r.nombre.replace(/\(.*$/, '')).toUpperCase().replace(/[^A-Z0-9'’&À-Ý ]/g, '').trim();
+    if (nombra && nom && !norm(style).includes(norm(nom)) && !coloresEn(nom).length) style = `${style} ${nom}`.slice(0, 50).trim();
     if (r.foto?.otroColor) notas.push('La foto es de otro color: pedir foto');
     if (r.foto?.dudosa) notas.push('Comprobar que la foto es de este color');
     if (r.continuidad) notas.push('Continuidad: EAN en blanco');
@@ -206,9 +113,8 @@ export function proponer(leidos, op, ref) {
       id: i, leido: r, Marca: marca, Modelo: codigo, Style: style, Color: c.color, FuenteColor: c.fuente, _otros: c.otros || [], Descr: descrDe(r, marca),
       DescrProveedor: [r.codcolor, r.color].filter(Boolean).join(' '), Seccion: seccion, Familia: familia, Material: material, FuenteMaterial: fuenteMat,
       Tacon: tacon, Corte: corte, Categoria: categoria, Periodo: periodo, Temporada: op.temporada,
-      Subtemporada: op.subtemporada || subtemporadaDe(ficha, familia), Coste: coste, PVP: pvp, PVPorigen: origen, Uds: r.uds || 0, Obs: op.obs || '',
-      Continuidad: !!r.continuidad, foto: r.foto || null, Voltear: false, enAvelon: mismo ? 'SI' : base ? 'MODELO' : 'NO', yaCreado: !!yaCreado,
-      desde: base ? `${base.Marca} ${base.Style} (${base.Temporada})` : '', revisado: !!base && !base.antigua, incluir: !r.oculta && !yaCreado,
+      Subtemporada: op.subtemporada, Coste: coste, PVP: pvp, PVPorigen: origen, Uds: r.uds || 0, Obs: op.obs || '',
+      Continuidad: !!r.continuidad, foto: r.foto || null, Voltear: false, revisado: false, incluir: !r.oculta,
       tipo: [...new Set(`${r.nombre} | ${r.tipo}`.split(' | ').map(x => x.trim()).filter(Boolean))].join(' · ').slice(0, 200), Nota: notas,
     };
   });
@@ -223,7 +129,7 @@ function unificarModelos(arts) {
   const g = new Map();
   for (const a of arts) { const k = `${norm(a.leido.modelo)}${norm(a.leido.tejido)}`; if (!g.has(k)) g.set(k, []); g.get(k).push(a); }
   for (const l of g.values()) {
-    const lider = l.find(a => a.enAvelon === 'SI') || l.find(a => a.enAvelon === 'MODELO') || l.find(a => a.Seccion) || l[0];
+    const lider = l.find(a => a.Seccion && a.Familia) || l.find(a => a.Seccion) || l[0];
     for (const a of l) for (const c of ['Marca', 'Seccion', 'Familia', 'Tacon', 'Corte', 'Periodo']) if (lider[c] && a[c] !== lider[c]) a[c] = lider[c];
   }
 }
@@ -234,7 +140,7 @@ function resolverColores(arts) {
   for (const l of g.values()) {
     if (l.length < 2) continue;
     const usados = new Set();
-    for (const a of [...l].sort((x, y) => (y.enAvelon === 'SI') - (x.enAvelon === 'SI') || x.id - y.id)) {
+    for (const a of [...l].sort((x, y) => x.id - y.id)) {
       if (!a.Color) continue;
       if (usados.has(a.Color)) {
         const otro = [...a._otros, ...alternativasColor(a.Color)].find(c => !usados.has(c) && !l.some(b => b !== a && b.Color === c));
@@ -273,7 +179,7 @@ export function tallasYEan(a, medias, eansUsados = new Set()) {
   return { filas, fuera };
 }
 
-export const OBLIGATORIOS = ['Marca', 'Style', 'Color', 'Familia', 'Seccion', 'Material', 'Tacon', 'Corte', 'Categoria', 'Periodo', 'Subtemporada'];
+export const OBLIGATORIOS = ['Marca', 'Style', 'Color', 'Familia', 'Seccion', 'Material', 'Tacon', 'Corte', 'Categoria', 'Periodo']; // la subtemporada se elige una vez para todo el pedido
 /** Lo que impide generar el XML (bloquea) y lo que conviene mirar (avisa). */
 export function validar(arts) {
   const bloquea = new Map(), poner = (a, t) => { if (!bloquea.has(a)) bloquea.set(a, []); bloquea.get(a).push(t); };

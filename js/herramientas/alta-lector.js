@@ -442,7 +442,7 @@ async function hojasDePdf(buf, archivo, avisar) {
   const xti = /D ?E ?S ?C ?R ?I ?P ?C ?I ?O ?N/.test(todo) && paginas.some(p => p.piezas.some(x => /^PRECIO$/.test(x.t)) && p.piezas.some(x => /^CANT\.?$/.test(x.t)));
   const hoja = xti ? proformaXti(paginas, archivo) : catalogoPdf(paginas, archivo, todo) || tablaPdf(paginas, archivo);
   if (hoja) hoja.imagenes = await imagenesPdf(paginas, hoja, lib);
-  return { hojas: hoja ? [hoja] : [], hayTexto: todo.length > 200 };
+  return { hojas: hoja ? [hoja] : [], hayTexto: todo.length > 200, texto: todo };
 }
 function enLineas(piezas) {
   const lineas = [];
@@ -665,11 +665,12 @@ async function imagenPdf(pag, nombre) {
 // ---------- entrada general ----------
 /** Abre todo lo subido (también lo que haya dentro de los ZIP) y devuelve tablas, fotos y avisos. */
 export async function leerTodo(archivos, avisar = () => {}) {
-  const tablas = [], fotos = [], avisos = [], raros = [];
+  const tablas = [], fotos = [], avisos = [], raros = [], textos = []; // textos: para saber de qué marca es
   const cola = archivos.map(f => ({ nombre: f.name, ruta: f.webkitRelativePath || f.name, leer: () => f.arrayBuffer(), blob: async () => f }));
   while (cola.length) {
     const a = cola.shift();
     if (/(^|\/)(__MACOSX|\._|~\$|Thumbs\.db|\.DS_Store|desktop\.ini)/i.test(a.ruta)) continue;
+    if (!/\.zip$/i.test(a.nombre)) textos.push({ p: ES_IMAGEN.test(a.nombre) ? 1 : 6, t: a.ruta });
     if (ES_IMAGEN.test(a.nombre)) { fotos.push({ nombre: a.nombre, ruta: a.ruta, leer: a.blob }); continue; }
     if (/\.zip$/i.test(a.nombre)) {
       avisar(`Abriendo ${a.nombre}…`);
@@ -688,6 +689,7 @@ export async function leerTodo(archivos, avisar = () => {}) {
       const imgs = /\.(xlsx|xlsm)$/i.test(a.nombre) ? await imagenesDeXlsx(buf) : {};
       let alguna = false;
       for (const h of hojas) {
+        textos.push({ p: 4, t: h.nombre }, { p: 2, t: h.filas.slice(0, 60).flatMap(f => f.celdas.filter(c => typeof c === 'string')).join(' | ').slice(0, 20000) });
         h.imagenes = imgs[h.nombre] || [];
         const t = tablaDe(h);
         if (t) { marcarResaltadas(t); tablas.push(t); alguna = true; }
@@ -698,7 +700,8 @@ export async function leerTodo(archivos, avisar = () => {}) {
     if (/\.pdf$/i.test(a.nombre)) {
       avisar(`Leyendo ${a.nombre}…`);
       try {
-        const { hojas, hayTexto } = await hojasDePdf(await a.leer(), a.nombre, avisar);
+        const { hojas, hayTexto, texto: tx } = await hojasDePdf(await a.leer(), a.nombre, avisar);
+        textos.push({ p: 2, t: tx.slice(0, 20000) });
         const t = hojas.map(tablaDe).filter(Boolean);
         tablas.push(...t);
         if (!t.length) avisos.push(hayTexto ? `«${a.nombre}» no trae una tabla que se pueda leer (parece un catálogo). Pide al proveedor el pedido en Excel.`
@@ -710,7 +713,7 @@ export async function leerTodo(archivos, avisar = () => {}) {
   }
   if (raros.length) avisos.push(`No sé leer estos archivos y no los he usado: ${raros.slice(0, 8).join(', ')}${raros.length > 8 ? '…' : ''}. Valen Excel, PDF, ZIP y fotos JPG o PNG.`);
   repartirPapeles(tablas);
-  return { tablas, fotos, avisos };
+  return { tablas, fotos, avisos, textos };
 }
 
 // ---------- fotos ↔ artículos ----------

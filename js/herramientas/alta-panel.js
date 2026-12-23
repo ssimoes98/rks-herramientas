@@ -5,6 +5,7 @@ import { CAMPOS } from './alta-lector.js';
 import { generar, sinPrecio } from './alta-salida.js';
 
 const POR_PAGINA = 25;
+const limpio = s => s.replace(/[\\/:*?"<>|]/g, ' ').replace(/\s+/g, ' ').trim();
 const corto = v => (v === NA ? '(sin asignar)' : String(v).trim());
 const CAMPOS_MODELO = [['Marca', 'Marca'], ['Seccion', 'Sección'], ['Familia', 'Familia'], ['Tacon', 'Tacón'], ['Corte', 'Corte'], ['Categoria', 'Categoría'], ['Periodo', 'Periodo'], ['Subtemporada', 'Subtemporada']];
 
@@ -33,7 +34,7 @@ export async function prepararFoto(blob, { voltear = false, max = 1000 } = {}) {
 export function panelAlta(estado) {
   return ({ el, descargar }) => {
     const { ref, op } = estado;
-    const medias = a => (op.medias === 'si' ? true : op.medias === 'no' ? false : !!ref.fichas.get(a.Marca)?.h);
+    const medias = a => !!ref.fichas.get(a.Marca)?.h;
     const ver = { filtro: 'todos', texto: '', pagina: 0 };
     let bloqueos = new Map(), cambios = false;
     const urls = new Map();
@@ -140,7 +141,7 @@ export function panelAlta(estado) {
       caja.append(el('header', {},
         el('label', { class: 'alta-inc' }, casilla),
         el('input', { class: 'alta-style', type: 'text', value: a0.Style, 'aria-label': 'Style', onchange: e => { cambios = true; l.forEach(a => { a.Style = sinSignos(e.target.value).toUpperCase(); }); repintar(); } }),
-        el('span', { class: 'alta-origen' }, a0.desde ? `Ya en Avelon: ${a0.desde}` : 'Modelo nuevo'),
+        el('span', { class: 'alta-origen' }, [...new Set(l.map(a => a.DescrProveedor).filter(Boolean))].length > 1 ? `${l.length} colores` : ''),
         !activo ? null : a0.revisado ? el('span', { class: 'etiqueta' }, 'Confirmado')
           : el('button', { type: 'button', class: 'boton mini', onclick: () => { cambios = true; l.forEach(a => { a.revisado = true; }); repintar(); } }, 'Confirmar')));
       if (a0.tipo) caja.append(el('p', { class: 'alta-tipo' }, a0.tipo));
@@ -158,7 +159,7 @@ export function panelAlta(estado) {
       // Los colores que no se crean quedan plegados al final
       const plegados = activo && l.some(a => !a.incluir) ? el('details', { class: 'alta-mas' }, el('summary', {}, `${l.filter(a => !a.incluir).length} colores fuera`)) : null;
       for (const a of l) {
-        const { filas, fuera } = tallasYEan(a, medias(a), ref.eans);
+        const { filas, fuera } = tallasYEan(a, medias(a));
         const ok = filas.filter(f => f.estado === 'OK').length, mal = filas.filter(f => !['OK', 'sin EAN', 'continuidad'].includes(f.estado)).length;
         (a.incluir || !plegados ? caja : plegados).append(el('div', { class: a.incluir ? 'alta-color' : 'alta-color fuera' },
           el('input', { type: 'checkbox', checked: a.incluir, 'aria-label': `Incluir ${a.Descr}`, onchange: e => { cambios = true; a.incluir = e.target.checked; repintar(); } }),
@@ -215,7 +216,8 @@ export function panelAlta(estado) {
       ponerValores();
       return el('div', { class: 'panel' },
         el('h2', {}, 'Revisa los artículos'),
-        el('p', { class: 'estado' }, 'Los modelos que ya existían en Avelon heredan su ficha. Los nuevos hay que mirarlos y confirmarlos. Pincha en un número para filtrar.'),
+        el('p', { class: 'estado' }, 'Marca, público, familia y tallas van puestos según el pedido y nuestras reglas. Mira cada modelo, corrige lo que no cuadre y confírmalo. Pincha en un número para filtrar.'),
+        pedido(),
         resumen,
         el('div', { class: 'alta-barra' },
           el('input', { type: 'search', placeholder: 'Buscar modelo, color, sección…', 'aria-label': 'Buscar', oninput: e => { ver.texto = e.target.value; ver.pagina = 0; pintar(); } }),
@@ -243,7 +245,40 @@ export function panelAlta(estado) {
           el('div', { class: 'alta-barra' }, campo, valor, accion('Aplicar', () => {
             for (const l of visibles()) { const x = l.filter(a => a.incluir); if (!x.length) continue; if (campo.value === 'Material') x.forEach(a => { a.Material = valor.value; }); else cambiarModelo(l, campo.value, valor.value); }
           }))),
+        estado.arts.some(a => !(a.PVP > 0) && a.Coste > 0) ? sinPvp() : null,
         columnas());
+    }
+    /** Datos de todo el pedido: la marca identificada (se puede corregir), subtemporada, observación y nombre. */
+    function pedido() {
+      const marca = el('select', { onchange: () => {
+        if (cambios && !confirm('Al cambiar la marca se vuelven a proponer todas las fichas y se pierden los cambios hechos. ¿Seguir?')) { marca.value = op.marca; return; }
+        estado.cambiarMarca(marca.value); cambios = false; montar();
+      } }, op.marca ? null : el('option', { value: '' }, '— elegir —'), ref.marcas.map(m => el('option', { value: m }, m)));
+      marca.value = op.marca;
+      marca.classList.toggle('falta', !op.marcaSegura);
+      const sub = el('select', { onchange: () => { cambios = true; op.subtemporada = sub.value; estado.arts.forEach(a => { a.Subtemporada = sub.value; }); sub.classList.remove('falta'); pintar(); } },
+        op.subtemporada ? null : el('option', { value: '' }, '— elegir —'), SUBTEMPORADAS.map(v => el('option', { value: v }, v === NA ? 'Ninguna' : v)));
+      sub.value = op.subtemporada;
+      sub.classList.toggle('falta', !op.subtemporada);
+      const texto = (valor, ejemplo, f) => el('input', { type: 'text', value: valor, placeholder: ejemplo, onchange: e => f(e.target.value.trim()) });
+      return el('div', { class: 'alta-campos' },
+        el('label', {}, el('span', {}, op.marcaSegura ? 'Marca identificada' : op.marca ? 'Marca: compruébala' : 'Marca: elígela'), marca),
+        el('label', {}, el('span', {}, 'Subtemporada'), sub),
+        el('label', {}, el('span', {}, 'Observación (opcional)'), texto(op.obs, 'Grupo A, número de pedido…', v => { op.obs = v; estado.arts.forEach(a => { a.Obs = v; }); })),
+        el('label', {}, el('span', {}, 'Nombre de los archivos'), texto(op.nombre, '', v => { op.nombre = limpio(v) || op.nombre; op.nombrePropio = !!v; })));
+    }
+    /** El margen no se guarda en la web: lo escribe quien hace el alta. */
+    function sinPvp() {
+      const margen = el('input', { type: 'text', inputmode: 'decimal', class: 'num', placeholder: '2,5', 'aria-label': 'Margen' });
+      return el('details', { class: 'alta-mas', open: true }, el('summary', {}, `Hay ${estado.arts.filter(a => !(a.PVP > 0) && a.Coste > 0).length} artículos sin PVP en la proforma`),
+        el('div', { class: 'alta-barra' }, el('span', {}, 'Calcularlo: coste ×'), margen, accion('Poner PVP', () => {
+          const k = Number(margen.value.replace(',', '.')) || 0;
+          if (k <= 1 || k > 10) return;
+          for (const a of estado.arts) if (a.Coste > 0 && (!(a.PVP > 0) || a._calculado)) {
+            a.PVP = pvp95(a.Coste * k); a.PVPorigen = `coste × ${String(k).replace('.', ',')}`; a._calculado = true;
+            a.Nota = a.Nota.filter(n => !/PVP/.test(n)); a.Nota.push('PVP calculado con el margen');
+          }
+        })));
     }
     /** Columnas detectadas en cada tabla, por si alguna se ha leído mal. */
     function columnas() {
@@ -273,9 +308,10 @@ export function panelAlta(estado) {
     function pintarPie(inc) {
       const conFallo = inc.filter(a => bloqueos.has(a));
       const sinFoto = inc.filter(a => !a.foto), sinPre = inc.filter(sinPrecio);
+      const sinSub = inc.some(a => !a.Subtemporada);
       const linea = el('span', { class: 'estado' });
       const reg = el('div', { class: 'registro' });
-      const boton = el('button', { type: 'button', class: 'boton', disabled: !inc.length || conFallo.length > 0 || !miradas, onclick: async () => {
+      const boton = el('button', { type: 'button', class: 'boton', disabled: !inc.length || conFallo.length > 0 || sinSub || !miradas, onclick: async () => {
         boton.disabled = true; linea.textContent = 'Generando…'; reg.textContent = '';
         try {
           const { blob, resumen: r } = await generar(inc, { nombre: op.nombre, carpeta: op.carpeta, medias, ref }, prepararFoto, t => { linea.textContent = t; });
@@ -286,7 +322,7 @@ export function panelAlta(estado) {
         } catch (e) { console.error(e); linea.textContent = `No se ha podido generar: ${e.message}`; }
         boton.disabled = false;
       } }, 'Generar maestro y XML');
-      const motivo = !inc.length ? 'No hay ningún artículo marcado.' : conFallo.length ? `Quedan ${conFallo.length} artículos por completar o confirmar.` : !miradas ? 'Falta marcar que has mirado las fotos.' : 'Listo.';
+      const motivo = !inc.length ? 'No hay ningún artículo marcado.' : sinSub ? 'Falta elegir la subtemporada, arriba.' : conFallo.length ? `Quedan ${conFallo.length} artículos por completar o confirmar.` : !miradas ? 'Falta marcar que has mirado las fotos.' : 'Listo.';
       linea.textContent = motivo;
       pie.replaceChildren(...[el('h2', {}, 'Generar'),
         sinFoto.length ? el('div', { class: 'mensaje aviso' }, `Artículos sin foto: ${sinFoto.length}. Salen en el maestro, pero no en el XML. En Avelon la foto solo entra al crear el artículo.`) : null,

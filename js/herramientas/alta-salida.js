@@ -1,5 +1,5 @@
 // Genera lo que se importa en Avelon: XML, Excel maestro y carpeta de fotos (mismo formato que el generador del robot de Producto).
-import { NA, norm, sinSignos } from './alta-reglas.js';
+import { NA, norm, sinSignos, SECCIONES, FAMILIAS, MATERIALES, TACONES, CORTES, CATEGORIAS, PERIODOS, COLORES } from './alta-reglas.js';
 import { tallasYEan } from './alta-cruce.js';
 
 const CABECERA = `<?xml version="1.0" encoding="utf-8"?>
@@ -117,7 +117,7 @@ export async function generar(arts, op, prepararFoto, avisar = () => {}) {
     const partes = [], filasEan = [];
     for (const a of lista) {
       a._eanMal = false;
-      const { filas } = tallasYEan(a, op.medias(a), op.ref.eans);
+      const { filas } = tallasYEan(a, op.medias(a));
       a._tallas = filas.map(f => f.talla);
       if (!a.Foto) continue;
       for (const f of filas) {
@@ -166,7 +166,7 @@ function maestro(ExcelJS, arts, filasEan, ref) {
     const t = a._tallas;
     const r = ws.addRow([null, a.Marca, a.Modelo, a.Style, a.DescrProveedor, a.Coste, a.PVP, a.PVPorigen, a.Uds || 0, a.Familia, a.Categoria, a.Temporada,
       a.Subtemporada, a.Seccion, a.Tacon, '', a.Material, a.FuenteMaterial, a.Corte, a.Color, sinSignos(a.Descr), a.Periodo, t.length > 1 ? `${t[0]}-${t[t.length - 1]}` : t[0] || '',
-      a.enAvelon === 'SI' ? 'ALTA' : a.enAvelon === 'MODELO' ? 'MEDIA' : 'REVISADO', a.enAvelon, nota.join(' | '), a.Foto, a._estado]);
+      'REVISADO', 'SIN COMPROBAR', nota.join(' | '), a.Foto, a._estado]);
     const color = { PROBLEMA: 'F8CBAD', REVISAR: 'FFF2CC', OK: 'C6EFCE' }[a._estado];
     for (let c = 1; c <= COLS.length; c++) r.getCell(c).fill = relleno(color);
     r.getCell(6).numFmt = '0.00'; r.getCell(7).numFmt = '0.00';
@@ -182,11 +182,11 @@ function maestro(ExcelJS, arts, filasEan, ref) {
   ws.autoFilter = { from: { row: 1, column: 1 }, to: { row: arts.length + 1, column: COLS.length } };
 
   const vz = wb.addWorksheet('VALORES A ENLAZAR');
-  vz.addRow(['Grupo', 'Valor nuevo (no estaba en Avelon)']).font = { bold: true };
+  vz.addRow(['Grupo', 'Valor que no está en nuestras listas']).font = { bold: true };
   const conocido = new Map();
   const campos = [['Sección', 'Seccion'], ['Familia', 'Familia'], ['Material', 'Material'], ['Tacón', 'Tacon'], ['Corte', 'Corte'], ['Categoría', 'Categoria'], ['Periodo', 'Periodo'], ['Color', 'Color'], ['Marca', 'Marca']];
-  for (const [, c] of campos) conocido.set(c, new Set());
-  for (const l of ref.porMarca.values()) for (const x of l) for (const [, c] of campos) conocido.get(c).add(String(x[c] || '').trim());
+  const listas = { Seccion: SECCIONES, Familia: FAMILIAS, Material: MATERIALES, Tacon: TACONES, Corte: CORTES, Categoria: CATEGORIAS, Periodo: PERIODOS, Color: COLORES, Marca: ref.marcas };
+  for (const [, c] of campos) conocido.set(c, new Set(listas[c].map(x => x.trim())));
   const nuevos = new Set();
   for (const a of arts) for (const [g, c] of campos) if (a[c] !== NA && !conocido.get(c).has(String(a[c]).trim())) nuevos.add(`${g}|${a[c]}`);
   [...nuevos].sort().forEach(v => vz.addRow(v.split('|')));
