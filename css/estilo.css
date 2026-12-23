@@ -280,3 +280,50 @@ a.tarjeta:hover { transform: translateY(-2px); border-color: var(--acento); }
 .cmp :is(button, input, .cmp-tabla):focus-visible, .cmp-tabla:focus-visible { outline: 2px solid #1d4fa0; outline-offset: 2px; }
 @media (max-width: 1000px) { .cmp-filtros { grid-template-columns: repeat(3, minmax(0, 1fr)); } .cmp-tarjetas { grid-template-columns: repeat(auto-fit, minmax(150px, 1fr)); } .cmp-filtro:nth-child(n) .cmp-desplegable { left: 0; right: auto; } .cmp-filtro:nth-child(3n) .cmp-desplegable { left: auto; right: 0; } }
 @media (max-width: 620px) { .cmp { width: calc(100vw - 20px); } .cmp-filtros { grid-template-columns: 1fr; } .cmp-filtro:nth-child(n) .cmp-desplegable { left: 0; right: 0; width: auto; } }
+
+/* Alta de artículos: revisión por modelo */
+.alta-resumen { display: flex; flex-wrap: wrap; gap: 8px; margin: 12px 0; }
+.alta-dato { display: flex; flex-direction: column; min-width: 92px; padding: 8px 12px; border: 1px solid var(--borde); border-radius: 10px; background: var(--superficie-2); cursor: pointer; text-align: left; font-size: 12.5px; color: var(--texto-2); }
+.alta-dato strong { font-size: 19px; color: var(--texto); }
+.alta-dato.malo strong { color: var(--error); }
+.alta-dato.activo { border-color: var(--acento); outline: 1px solid var(--acento); }
+.alta-barra { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; margin-top: 8px; }
+.alta-barra input[type="search"] { flex: 1 1 220px; }
+.alta input[type="text"], .alta input[type="search"], .alta select, .alta textarea { padding: 7px 9px; border: 1px solid var(--borde); border-radius: 8px; background: var(--superficie); color: var(--texto); font: inherit; font-size: 13.5px; max-width: 100%; }
+.alta .falta { border-color: var(--error); background: var(--error-suave); }
+.alta textarea { width: 100%; }
+.boton.mini { padding: 7px 12px; font-size: 13px; }
+.alta-mas { margin-top: 12px; border-top: 1px solid var(--borde); padding-top: 10px; }
+.alta-mas summary { cursor: pointer; font-size: 13.5px; font-weight: 600; }
+.alta-tabla { margin: 12px 0; font-size: 13.5px; }
+.alta, .alta-ficha { scroll-margin-top: 84px; }
+.alta-ficha { background: var(--superficie); border: 1px solid var(--borde); border-left: 4px solid var(--acento); border-radius: var(--radio); padding: 12px 14px; margin-bottom: 12px; }
+.alta-ficha.mal { border-left-color: var(--error); }
+.alta-ficha.fuera { border-left-color: var(--borde); opacity: .65; }
+.alta-ficha header { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.alta-style { flex: 1 1 220px; font-weight: 700; }
+.alta-origen { font-size: 12.5px; color: var(--texto-2); }
+.alta-tipo { margin: 6px 0 0; font-size: 12.5px; color: var(--texto-2); overflow-wrap: anywhere; }
+.alta-campos { display: grid; grid-template-columns: repeat(auto-fill, minmax(165px, 1fr)); gap: 8px; margin-top: 10px; }
+.alta-campos label, .alta-datos label { display: flex; flex-direction: column; gap: 2px; font-size: 12px; color: var(--texto-2); min-width: 0; }
+.alta-campos label span { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.alta-color { display: flex; gap: 12px; align-items: flex-start; border-top: 1px solid var(--borde); margin-top: 12px; padding-top: 12px; }
+.alta-color.fuera { opacity: .5; }
+.alta-foto { width: 116px; flex: none; }
+.alta-foto img, .alta-nofoto { width: 116px; height: 92px; object-fit: contain; background: #fff; border: 1px solid var(--borde); border-radius: 8px; cursor: zoom-in; display: block; }
+.alta-nofoto { display: grid; place-items: center; font-size: 12.5px; color: var(--error); background: var(--error-suave); cursor: default; }
+.volteada { transform: scaleX(-1); }
+.alta-foto-bot { display: flex; gap: 4px; margin-top: 4px; }
+.alta-foto-bot button { flex: 1; border: 1px solid var(--borde); background: var(--superficie-2); border-radius: 6px; font-size: 12px; padding: 4px 2px; cursor: pointer; }
+.alta-datos { flex: 1; min-width: 0; display: grid; grid-template-columns: repeat(auto-fill, minmax(112px, 1fr)); gap: 8px; }
+.alta-datos .ancho { grid-column: span 2; }
+.alta-ean, .alta-notas { grid-column: 1 / -1; font-size: 12.5px; color: var(--texto-2); }
+.alta-ean p { margin: 4px 0; overflow-wrap: anywhere; }
+.alta-ean .rojo { color: var(--error); }
+.alta-notas { margin: 0; padding-left: 18px; color: var(--aviso); }
+.alta-fallos { margin: 10px 0 0; font-size: 13px; color: var(--error); font-weight: 600; }
+.alta-paginas { display: flex; align-items: center; justify-content: center; gap: 14px; margin: 14px 0; }
+.alta-grande { border: 0; border-radius: 12px; padding: 12px; background: #fff; color: #222; max-width: 92vw; }
+.alta-grande img { max-width: 88vw; max-height: 78vh; display: block; margin: auto; }
+.alta-grande::backdrop { background: rgba(0,0,0,.6); }
+@media (max-width: 560px) { .alta-campos { grid-template-columns: repeat(2, minmax(0, 1fr)); } .alta-color { flex-wrap: wrap; } .alta-datos { flex-basis: 100%; } .alta-datos .ancho { grid-column: 1 / -1; } }

@@ -90,5 +90,6 @@ export const catalogo = [
     grupo: 'Avelon',
     nombre: 'Alta de artículos',
     resumen: 'Excel maestro y XML de importación a partir de la proforma y las fotos.',
+    cargar: () => import('./alta-articulos-avelon.js'),
   },
 ];

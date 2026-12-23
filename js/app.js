@@ -116,6 +116,8 @@ async function pintarHerramienta(ficha) {
   let modulo;
   try {
     modulo = (await ficha.cargar()).default;
+    // Algunas herramientas preparan sus entradas al abrirse (p. ej. con lo guardado en este navegador).
+    if (modulo.preparar) await modulo.preparar();
   } catch (e) {
     console.error(e);
     app.replaceChildren(
@@ -224,7 +226,14 @@ function zonaArchivo(entrada, archivos, alCambiar) {
     const lista = [...e.dataTransfer.files];
     poner(entrada.multiple ? lista : lista.slice(0, 1));
   });
-  function poner(lista) {
+  async function poner(lista) {
+    // Archivos que la herramienta guarda en el momento (no esperan a «Generar»).
+    if (entrada.alPoner) {
+      if (!lista.length) return;
+      nombres.textContent = 'Guardando…';
+      try { await entrada.alPoner(lista); pintar(); } catch (e) { console.error(e); nombres.textContent = e.message; }
+      return;
+    }
     archivos[entrada.id] = lista;
     zona.classList.toggle('llena', lista.length > 0);
     nombres.textContent = entrada.carpeta
@@ -269,10 +278,12 @@ function control(op, valores) {
       type: op.tipo === 'numero' ? 'number' : 'text',
       value: op.defecto ?? '',
       placeholder: op.ejemplo || '',
+      list: op.lista ? `lista-${op.id}` : null,
       oninput: e => { valores[op.id] = e.target.value; },
     });
   }
-  return el('label', { class: 'opcion' }, el('span', {}, op.etiqueta), campo);
+  return el('label', { class: 'opcion' }, el('span', {}, op.etiqueta), campo,
+    op.lista ? el('datalist', { id: `lista-${op.id}` }, op.lista.map(v => el('option', { value: v }))) : null);
 }
 
 function pintarResultado(r = {}) {
