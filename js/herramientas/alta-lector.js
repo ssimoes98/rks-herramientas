@@ -29,9 +29,9 @@ const REGLAS = [
   [/^(COLOR|COLORE|COLOUR|COLORES|COULEUR|FARBE)$/, 'color', 8],
   [/^(STYLENAME|MODELNAME|STYLEDESCRIPTION|NOMBREMODELO|DESCRMODELO)$/, 'nombre', 9], [/^(NAME|UPPERNAME)$/, 'nombre', 8], [/^OUTSOLE$/, 'nombre', 7], [/^FORMNAME$/, 'nombre', 6],
   [/^(ARTICOLO)$/, 'nombre', 6], [/^(MATERIALDESCRIPTION|DESCRIPTION|DESCRIPCION)$/, 'nombre', 4],
-  [/^(PCOSTE|COSTE|COSTO|ORIGINALCOST|PRICEWS|PRECIOCOSTE|PCOMPRA|PVC|PRECIOCOMPRA)$/, 'coste', 10], [/^(WHOLESALE|WHOLESALEEUR|WHOLESALEPRICE|WHOLESALEPRICEEUR|WHS|WHSE|WHSEUR|WHL|EUROWSALE|COST|PVIPROV|PVI|EUROWHOLESALE|WSP|WHLS|WHLSEUR|WHSPRICE|NETWHOLESALE)$/, 'coste', 9],
+  [/^(PCOSTE|COSTE|COSTO|ORIGINALCOST|PRICEWS|PRECIOCOSTE|PCOMPRA|PVC|PRECIOCOMPRA|SELLIN|SELLINPRICE|PRECIOSELLIN)$/, 'coste', 10], [/^(WHOLESALE|WHOLESALEEUR|WHOLESALEPRICE|WHOLESALEPRICEEUR|WHS|WHSE|WHSEUR|WHL|EUROWSALE|COST|PVIPROV|PVI|EUROWHOLESALE|WSP|WHLS|WHLSEUR|WHSPRICE|NETWHOLESALE)$/, 'coste', 9],
   [/^(PREZZO1|PVNETO|PV|PRECIONETO|PREZZO)$/, 'coste', 8], [/^(PRICE|PRECIO|PRICEEUR|NETPRICE|UNITPRICE|PRICEE)$/, 'coste', 6],
-  [/^(PVP|PVPPED|PVPR|RRP|RRPE|RRPEUR|RECOMMENDEDRETAILPRICE|RECOMMENDEDRETAILPRICEEUR|MSRP|MSRPEUR|SUGGESTEDRETAIL|SUGGESTEDRETAILPRICE|EURORRP|RRPPRICE|RETAIL|RETAILPRICE|PRECIOVENTA|PVPRECOMENDADO|SRP)$/, 'pvp', 10],
+  [/^(PVP|PVPPED|PVPR|RRP|RRPE|RRPEUR|RECOMMENDEDRETAILPRICE|RECOMMENDEDRETAILPRICEEUR|MSRP|MSRPEUR|SUGGESTEDRETAIL|SUGGESTEDRETAILPRICE|EURORRP|RRPPRICE|RETAIL|RETAILPRICE|PRECIOVENTA|PVPRECOMENDADO|SRP|SELLOUT|SELLOUTPRICE|PRECIOSELLOUT)$/, 'pvp', 10],
   [/^(QUANTITY|QTY|CANT|CANTIDAD|QORD|UDS|UNIDADES|PARES|ORDERQUANTITY|UNITS|PAIRS|QTYNET)$/, 'uds', 8], [/^(TOTALPARES|TOTALUNITS|TOTALPAIRS|TOTALQTY|TOTALQUANTITY|TTLQUANTITY|TOTALUDS)$/, 'uds', 6],
   [/^(SIZE|SIZELABEL|TALLA|TAIL|EANSIZE|CURVATALLAS|TALLAS|TAILLE|TAGLIA|SIZEEU|EUSIZE)$/, 'talla', 9], [/^(SIZES|AVAILABLESIZES)$/, 'talla', 5],
   [/^(COMPOSITION|MATERIALCOMPOSITION|FABRICCONTENT|FABRICCOMPOSITION|MATERIALCOMP|COMPOSICION|QUALITY|MATERIALS|CORTE|FABRICDESCRIPTION|UPPERMATERIAL|MATERIALCOMMERCIALNAME|MATERIAL)$/, 'material', 7],
@@ -173,6 +173,13 @@ function leerFila(t, f) {
   // El modelo ya trae pegado el tejido («HMBODB P7150») o el color («104754_DKTP»); Lacoste añade «-00»
   if (r.tejido && norm(r.modelo).length > norm(r.tejido).length && norm(r.modelo).endsWith(norm(r.tejido))) r.tejido = '';
   if (r.codcolor) { const p = r.modelo.match(/^(.{4,})[-_ ]([A-Z0-9]+)$/i); if (p && norm(p[2]) === norm(r.codcolor)) r.modelo = p[1]; }
+  // Geox: «Material» trae el código de la piel (0BU22) y el nombre del color va entre corchetes en la descripción
+  const entre = r.nombre.match(/^(.*?)\s*\[([^\]]{3,})\]$/);
+  if (entre && !r.codcolor && /\d/.test(r.color)) {
+    r.codcolor = r.color; r.color = entre[2]; r.nombre = entre[1];
+    if (!r.tejido && /^(?=.*\d)[A-Z0-9]{4,6}$/.test(r.material)) { r.tejido = r.material; r.material = ''; }
+    r.tipo = r.tipo.replace(/\s*\[[^\]]*\]/g, '');
+  }
   // «COLOR» con solo un código corto («70V», «QYR»)
   if (!r.codcolor && /^[A-Z0-9]{2,4}$/.test(r.color) && !coloresEn(r.color).length) { r.codcolor = r.color; r.color = ''; }
   r.modelo = r.modelo.replace(/^([A-Z]{1,2}\d{3,4}[A-Z]?)-00$/, '$1');

@@ -65,7 +65,8 @@ export function sinSignos(s, medidas = false) {
 export function numero(v) {
   if (typeof v === 'number') return Number.isFinite(v) ? v : null;
   if (v === null || v === undefined || v instanceof Date || typeof v === 'boolean') return null;
-  const m = String(v).replace(/\s/g, ' ').match(/^[^\d-]{0,5}(-?\d[\d.,]*)/);
+  // «39-46: 44,40»: el precio va detrás del tramo de tallas
+  const m = String(v).replace(/\s/g, ' ').replace(/^\s*\d{2}([.,]5)?\s*[-/]\s*\d{2}([.,]5)?\s*:\s*/, '').match(/^[^\d-]{0,5}(-?\d[\d.,]*)/);
   if (!m) return null;
   let t = m[1].replace(/[.,]+$/, '');
   const c = t.lastIndexOf(','), p = t.lastIndexOf('.');
