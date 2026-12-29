@@ -64,6 +64,8 @@ function claseLinea(l) {
   if (FAMILIAS_CALZADO.has(may(l.fam))) return 'calzado';
   return 'textil';
 }
+/** «GASTOS ENVIO GS»: el ticket lleva cobrado un pedido de Gold Service. */
+const ART_ENVIO_GS = 5;
 const aFullPrice = l => Math.abs(l.desc) < 0.005 && l.dif > -0.005;
 
 /** Tipo de motivo manual según el código (por palabras clave, porque las etiquetas varían). */
@@ -534,9 +536,11 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
         obs = `No se encuentra el ticket ${d.tienda}/${d.serie}-${d.numero} en el informe de ventas: revisar manualmente`;
       } else {
         const con50 = new Set(vivas.filter(o => o.tipo === 'promo50' && o.clave === d.clave).map(o => o.art));
-        // Solo vale otro artículo del mismo ticket: Gold Service no cuenta en esta promo (29/12/2026).
+        // Solo vale otro artículo del mismo ticket. De Gold Service solo cuenta el pedido cobrado en ese ticket
+        // (lleva sus gastos de envío), no cualquier venta de la tienda ese día (29/12/2026).
         const activa = lin.some(l => {
           if (l.q <= 0) return false;
+          if (l.art === ART_ENVIO_GS) return true;
           const cl = claseLinea(l);
           if (cl === 'bolsa' || cl === 'servicio') return false;
           if (cl === 'intimo') return aFullPrice(l);
@@ -706,7 +710,7 @@ export default {
     'En «Otros informes» sube el <b>Informe ventas</b> y el <b>Informe descuentos</b> de la <b>otra zona</b>, de la <b>misma semana</b>: un cambio de precio se compara con lo vendido sin diferencia esa semana, en la propia tienda o en las de su región, y salen las tarifas promo activas. Las semanas anteriores no hacen falta.',
     'Las tiendas con precios propios solo se comparan entre ellas: T22 y T48; T13, T39, T40, T42, T50, T51, T69 y T85; y los outlets. El resto, con todas las demás.',
     'El <b>listado de artículos de la promoción del 50 %</b> y el <b>listado de tiendas</b> ya van dentro de la herramienta. Solo hay que subirlos si cambian.',
-    'La <b>promoción del 50 %</b> solo vale si en el <b>mismo ticket</b> hay otro artículo que la active. La venta de Gold Service ya no cuenta para esta promoción; para la de íntimo y Rubia, sí.',
+    'La <b>promoción del 50 %</b> solo vale si en el <b>mismo ticket</b> hay otro artículo que la active. De Gold Service solo cuenta el pedido cobrado en ese ticket (lleva sus gastos de envío), no cualquier venta de la tienda ese día; para la de íntimo y Rubia, todo sigue igual.',
     'Descarga el Excel y revísalo antes de mandarlo a las tiendas. Abajo sale el resumen de lo que se ha reclamado.',
   ],
   entradas: [
