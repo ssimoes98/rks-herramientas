@@ -1,11 +1,11 @@
-// Listados fijos de la comprobación de descuentos (generado el 11/12/2026).
+// Listados fijos de la comprobación de descuentos (tiendas: 11/12/2026; artículos de la promo del 50 %: 29/12/2026).
 // Si cambian, se puede subir el nuevo en la herramienta y sustituye a este; para dejarlo fijo,
 // hay que regenerar este fichero (ver procedimientos/herramientas-web.md).
 // Solo lo necesario: número, nombre y dirección de las tiendas (sin teléfonos, contactos ni correos).
 
-/** Hoja «Artículos a regalar» de «Listado referencias promocion calzado.xlsx»: los artículos de la promo del 50 %. */
-export const PROMO_CALZADO = [112891, 138155, 138156, 138367, 138369, 142474, 143745, 143746, 143747, 143748, 144032, 144071, 144072, 144073, 144074, 144075, 144076, 144480, 144481, 144482, 144483, 144489, 144490, 144526, 144527, 144944];
-export const PROMO_CALZADO_ORIGEN = 'Listado referencias promocion calzado.xlsx';
+/** «Artículos de promoción actualizados.xlsx» (29/12/2026): los artículos que pueden llevar la promo del 50 %. */
+export const PROMO_CALZADO = [112891, 143745, 143746, 143748, 144032, 144076, 144481, 144482, 144483, 144489, 144490, 144526, 144527, 147446, 147448, 147449, 147451, 149170, 153367, 153368, 153369, 153373, 153813, 153815, 153816, 153817, 154620];
+export const PROMO_CALZADO_ORIGEN = 'Artículos de promoción actualizados.xlsx';
 
 /** «Listado tiendas proveedores actualizado - Dicieembre 2026.xlsx»: [tienda, nombre, dirección]. */
 export const TIENDAS = [

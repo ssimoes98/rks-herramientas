@@ -163,12 +163,17 @@ async function leerGoldService(archivos) {
 
 async function leerPromoCalzado(archivo) {
   const libro = await abrir(archivo);
-  const nombre = libro.SheetNames.find(n => may(n) === 'ARTICULOS A REGALAR');
-  if (!nombre) throw new Error(`«${archivo.name}» no tiene la hoja «Artículos a regalar».`);
+  // El listado antiguo trae la hoja «Artículos a regalar» (su «Hoja1» son miles de activadores: no vale);
+  // el nuevo, una sola hoja con los artículos de la promo.
+  const nombre = libro.SheetNames.find(n => may(n) === 'ARTICULOS A REGALAR') || (libro.SheetNames.length === 1 ? libro.SheetNames[0] : null);
+  if (!nombre) throw new Error(`«${archivo.name}» tiene varias hojas y ninguna se llama «Artículos a regalar».`);
   const m = hojaAMatriz(libro.Sheets[nombre]);
   const f0 = m.findIndex(f => (f || []).some(v => may(v) === 'ARTICULO'));
+  if (f0 < 0) throw new Error(`«${archivo.name}» no tiene la columna «Artículo».`);
   const col = m[f0].findIndex(v => may(v) === 'ARTICULO');
-  return new Set(m.slice(f0 + 1).map(f => num(f?.[col])).filter(Boolean));
+  const arts = new Set(m.slice(f0 + 1).map(f => num(f?.[col])).filter(Boolean));
+  if (!arts.size) throw new Error(`«${archivo.name}» no trae ningún artículo.`);
+  return arts;
 }
 
 const nuevaTienda = (t, nombre, dir) => ({ t, nombre, palabrasNombre: palabras(nombre), palabrasDir: palabras(dir) });
@@ -699,7 +704,7 @@ export default {
     'Sube los <b>Pedidos Online</b> (Gold Service) de las dos zonas de esa semana.',
     'En «Otros informes» sube el <b>Informe ventas</b> y el <b>Informe descuentos</b> de la <b>otra zona</b>, de la <b>misma semana</b>: un cambio de precio se compara con lo vendido sin diferencia esa semana, en la propia tienda o en las de su región, y salen las tarifas promo activas. Las semanas anteriores no hacen falta.',
     'Las tiendas con precios propios solo se comparan entre ellas: T22 y T48; T13, T39, T40, T42, T50, T51, T69 y T85; y los outlets. El resto, con todas las demás.',
-    'El <b>listado de la promoción calzado</b> (hoja «Artículos a regalar») y el <b>listado de tiendas</b> ya van dentro de la herramienta. Solo hay que subirlos si cambian.',
+    'El <b>listado de artículos de la promoción del 50 %</b> y el <b>listado de tiendas</b> ya van dentro de la herramienta. Solo hay que subirlos si cambian.',
     'Descarga el Excel y revísalo antes de mandarlo a las tiendas. Abajo sale el resumen de lo que se ha reclamado.',
   ],
   entradas: [
@@ -707,7 +712,7 @@ export default {
     { id: 'ventas', etiqueta: 'Informe ventas (misma zona y semana)', ayuda: 'El que tiene la columna Ticket', multiple: true },
     { id: 'pedidos', etiqueta: 'Pedidos Online (Gold Service)', ayuda: 'Los de las dos zonas de la semana', multiple: true, obligatorio: false },
     { id: 'historico', etiqueta: 'Otros informes (otra zona, misma semana)', ayuda: 'Informe ventas e Informe descuentos de la otra zona: para el precio de referencia y las tarifas promo', multiple: true, obligatorio: false },
-    { id: 'promo', etiqueta: 'Listado referencias promoción calzado (solo si ha cambiado)', ayuda: `Ya va dentro (${PROMO_CALZADO.length} artículos de regalo). Hoja «Artículos a regalar»`, obligatorio: false },
+    { id: 'promo', etiqueta: 'Artículos de la promoción del 50 % (solo si ha cambiado)', ayuda: `Ya va dentro (${PROMO_CALZADO.length} artículos). Excel con la columna «Artículo»`, obligatorio: false },
     { id: 'tiendas', etiqueta: 'Listado de tiendas (solo si ha cambiado)', ayuda: `Ya va dentro (${TIENDAS_ORIGEN}). Con nº de tienda, nombre y dirección`, obligatorio: false },
   ],
   opciones: [],
