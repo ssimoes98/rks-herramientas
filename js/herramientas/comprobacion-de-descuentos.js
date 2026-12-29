@@ -319,7 +319,7 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
 
   avisar('Leyendo Gold Service, promoción y tiendas…');
   const gold = await leerGoldService(pedidos);
-  if (!pedidos.length) avisos.push('Sin informe de Gold Service: ninguna promoción se valida por venta de Gold Service.');
+  if (!pedidos.length) avisos.push('Sin informe de Gold Service: ninguna promoción de íntimo o Rubia se valida por venta de Gold Service.');
   // Listados fijos (datos/descuentos-fijos.js), salvo que se suba uno nuevo.
   const promo50 = promo ? await leerPromoCalzado(promo) : new Set(PROMO_CALZADO);
   const tiendas = archTiendas ? await leerTiendas(archTiendas) : TIENDAS.map(([t, nombre, dir]) => nuevaTienda(t, nombre, dir));
@@ -534,16 +534,17 @@ export async function comprobar({ descuentos: archDesc, ventas: archVentas, pedi
         obs = `No se encuentra el ticket ${d.tienda}/${d.serie}-${d.numero} en el informe de ventas: revisar manualmente`;
       } else {
         const con50 = new Set(vivas.filter(o => o.tipo === 'promo50' && o.clave === d.clave).map(o => o.art));
+        // Solo vale otro artículo del mismo ticket: Gold Service no cuenta en esta promo (29/12/2026).
         const activa = lin.some(l => {
           if (l.q <= 0) return false;
           const cl = claseLinea(l);
           if (cl === 'bolsa' || cl === 'servicio') return false;
-          if (cl === 'intimo' || cl === 'rubia') return aFullPrice(l);
+          if (cl === 'intimo') return aFullPrice(l);
           if (con50.has(l.art) && !aFullPrice(l)) return false; // los del 50 % no se activan entre sí
           return true;
         });
-        if (activa || hayGold(d)) continue;
-        obs = `En el ticket no hay ningún otro calzado, textil o accesorio, ni íntimo a full price, que active la promoción del 50% (lleva: ${lleva(lin)}), y la tienda no tiene venta de Gold Service de calzado ese día`;
+        if (activa) continue;
+        obs = `En el ticket no hay ningún otro artículo que active la promoción del 50%: hace falta otro calzado, textil, accesorio o producto Rubia, o íntimo a full price (lleva: ${lleva(lin)})`;
       }
       filasDesc.push(fila(d, ETIQUETA.promo50, obs, importe));
       motivo('Promo calzado 50 %', importe);
@@ -705,6 +706,7 @@ export default {
     'En «Otros informes» sube el <b>Informe ventas</b> y el <b>Informe descuentos</b> de la <b>otra zona</b>, de la <b>misma semana</b>: un cambio de precio se compara con lo vendido sin diferencia esa semana, en la propia tienda o en las de su región, y salen las tarifas promo activas. Las semanas anteriores no hacen falta.',
     'Las tiendas con precios propios solo se comparan entre ellas: T22 y T48; T13, T39, T40, T42, T50, T51, T69 y T85; y los outlets. El resto, con todas las demás.',
     'El <b>listado de artículos de la promoción del 50 %</b> y el <b>listado de tiendas</b> ya van dentro de la herramienta. Solo hay que subirlos si cambian.',
+    'La <b>promoción del 50 %</b> solo vale si en el <b>mismo ticket</b> hay otro artículo que la active. La venta de Gold Service ya no cuenta para esta promoción; para la de íntimo y Rubia, sí.',
     'Descarga el Excel y revísalo antes de mandarlo a las tiendas. Abajo sale el resumen de lo que se ha reclamado.',
   ],
   entradas: [
